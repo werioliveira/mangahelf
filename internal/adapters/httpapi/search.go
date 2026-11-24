@@ -1,7 +1,9 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"net/http"
+	"sort"
 	"strconv"
 
 	"github.com/go-chi/chi/v5"
@@ -10,14 +12,26 @@ import (
 
 type SearchHandler struct {
 	searchSvc *services.SearchService
+	seriesSvc *services.SeriesService
 }
 
-func NewSearchHandler(searchSvc *services.SearchService) *SearchHandler {
-	return &SearchHandler{searchSvc: searchSvc}
+func NewSearchHandler(searchSvc *services.SearchService, seriesSvc *services.SeriesService) *SearchHandler {
+	return &SearchHandler{searchSvc: searchSvc, seriesSvc: seriesSvc}
 }
 
 func (h *SearchHandler) RegisterRoutes(r chi.Router) {
 	r.Get("/search", h.search)
+}
+
+type searchSeriesResult struct {
+	ID          string  `json:"id"`
+	Title       string  `json:"title"`
+	Slug        string  `json:"slug"`
+	Synopsis    string  `json:"synopsis"`
+	Access      string  `json:"access"`
+	GroupID     *string `json:"group_id"`
+	Rank        int     `json:"rank"`
+	Chapters    int     `json:"chapters"`
 }
 
 func (h *SearchHandler) search(w http.ResponseWriter, r *http.Request) {
@@ -41,7 +55,7 @@ func (h *SearchHandler) search(w http.ResponseWriter, r *http.Request) {
 	}
 	publicOnly := r.URL.Query().Get("public_only") == "true"
 
-	results, err := h.searchSvc.Search(r.Context(), services.SearchInput{
+	result, err := h.searchSvc.Search(r.Context(), services.SearchInput{
 		Query:       q,
 		Limit:       limit,
 		Offset:      offset,
@@ -51,14 +65,55 @@ func (h *SearchHandler) search(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+
+	series, err := h.seriesSvc.GetByIDs(r.Context(), result.IDs)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	byID := map[string]services.Series{}
+	for _, st := range series {
+		byID[st.ID] = st
+	}
+
+	ordered := make([]searchSeriesResult, 0, len(result.IDs))
+	for rank, id := range result.IDs {
+		st, ok := byID[id]
+		if !ok {
+			continue
+		}
+		ordered = append(ordered, searchSeriesResult{
+			ID:       st.ID,
+			Title:    st.Title,
+			Slug:     st.Slug,
+			Synopsis: st.Synopsis,
+			Access:   st.Access,
+			GroupID:  groupIDPtr(st.GroupID),
+			Rank:     rank + 1,
+			Chapters: 0,
+		})
+	}
+
+	sort.SliceStable(ordered, func(i, j int) bool {
+		return ordered[i].Rank < ordered[j].Rank
+	})
+
 	writeJSON(w, http.StatusOK, map[string]any{
 		"query":  q,
 		"limit":  limit,
 		"offset": offset,
-		"total":  results.Total,
-		"results": results.IDs,
-		"scores": results.Scores,
+		"total":  result.Total,
+		"results": ordered,
 	})
 }
 
-var _ = strconv.Atoi
+func groupIDPtr(v string) *string {
+	if v == "" {
+		return nil
+	}
+	return &v
+}
+
+var _ = json.Marshal
+var _ = sort.Slice

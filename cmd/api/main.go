@@ -183,7 +183,7 @@ func main() {
 		}
 
 		searchSvc := services.NewSearchService(db, searchEngine)
-		searchHandler := httpapi.NewSearchHandler(searchSvc)
+		searchHandler := httpapi.NewSearchHandler(searchSvc, seriesSvc)
 		searchHandler.RegisterRoutes(r)
 		slog.Info("rotas de busca registradas")
 	} else {

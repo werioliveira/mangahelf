@@ -1,28 +1,35 @@
 # Changelog — MangaShelf
 
-## Unreleased
+## 0.3.0 — 2026-11-24 · Frontend Público e Catálogo API
+### Adicionado
+- Backend: rota GET /search registrada (SearchHandler) retornando séries completas com ranqueamento
+- Backend: SeriesService.GetByIDs para busca em lote por IDs
+- Backend: SeriesService.GetBySlug + rota GET /series/by-slug/{slug}
+- Backend: ChapterService.List aceita filtro opcional series_id; GET /chapters?series_id=
+- Frontend: página pública de série conectada à API real (fetchSeriesBySlug, listChaptersBySeries, coverUrl via imgproxy)
+- Frontend: lib/api.ts expõe Series, coverUrl e helpers de busca de série/capítulos
 
-### Added
-- Backend: SeriesService.GetBySlug + route GET /series/by-slug/{slug}
-- Backend: ChapterService.List accepts optional series_id; GET /chapters?series_id= filter
-- Frontend: public series page wired to real API (fetchSeriesBySlug, listChaptersBySeries, coverUrl via imgproxy)
+### Atualizado
+- Auth service: corrigido Register/CreateOIDCUser/GetUserByEmail para usar novas colunas do schema (status, email_verified_at)
+- Migration 0001_core: adicionados dados de seed (roles, permissions, role_permissions, user_roles) para o usuário admin
+- Migration 0001_core: adicionadas tabelas ausentes (settings, vip_*, audit_log, bans), corrigido escape JSON nos defaults
+- Media service: uploads de capa não exigem mais series_id/chapter_number
+- Migration 0001_core: corrigida seção defaults, adicionado usuário admin (admin@mangashelf.local / admin123)
+- Media handler: corrigido conflito de registro de rotas (montagem duplicada /admin no chi)
+- package.json: scripts dev/build/test/lint restaurados, db:migrate apontando para 0001_core
+- Access resolver: corrigido isStaffOrEditor para fazer join group_members -> role_permissions diretamente
+- Frontend capítulos: botão de excluir com modal de confirmação
+- Componente Modal: prop size (sm/md/lg/full); SeriesForm agora usa modal full-screen
+- SeriesForm: sidebar de navegação sticky, removido texto de atenção, CoverUploader exibe prévia local durante upload
+- SeriesService: CRUD completo com todos os campos (type, status, demography, original_language, release_year, cover_storage_key, public_at)
+- Media handler: rotas movidas para /admin, adicionados kind e public_url ao presign
+- Endpoint reader: permite acesso anônimo a capítulos públicos (controle de acesso pelo resolvedor CanRead)
+- Admin handler: adicionados endpoints POST/DELETE /admin/chapters e POST/PATCH/DELETE /admin/series
 
-### Changed
-- Auth service: fixed Register/CreateOIDCUser/GetUserByEmail to use new schema columns (status, email_verified_at)
-- Migration 0001_core: added seed data (roles, permissions, role_permissions, user_roles) for admin user
-- Migration 0001_core: added missing tables (settings, vip_*, audit_log, bans), fixed JSON escaping in defaults
-- Media service: cover uploads no longer require series_id/chapter_number
-- Migration 0001_core: fixed broken defaults section, added admin user (admin@mangashelf.local / admin123)
-- Media handler: fixed route registration conflict (chi duplicate /admin mount)
-- package.json: restored dev/build/test/lint scripts, updated db:migrate to 0001_core
-- Access resolver: fixed isStaffOrEditor to join group_members -> role_permissions directly
-- Frontend chapters: added delete button with confirmation modal
-- Modal component: added size prop (sm/md/lg/full); SeriesForm now uses full-screen modal
-- SeriesForm: nav sidebar sticky, removed attention text, CoverUploader now shows local preview during upload
-- SeriesService: full CRUD with all fields (type, status, demography, original_language, release_year, cover_storage_key, public_at)
-- Media handler: routes moved under /admin, added kind and public_url to presign
-- Reader endpoint now allows anonymous access to public chapters (access control handled by CanRead resolver)
-- Admin handler: added POST/DELETE /admin/chapters and POST/PATCH/DELETE /admin/series endpoints
+### Validado
+- go build ./... verde
+- go vet ./... verde
+- next build (frontend) verde
 
 ## 0.2.0 — 2026-11-05 · Auth & AuthZ Backend
 ### Adicionado

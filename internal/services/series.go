@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/mangashelf/mangashelf/internal/ports"
 )
@@ -124,6 +125,52 @@ func (s *SeriesService) Create(ctx context.Context, in CreateSeriesInput) (Serie
 func (s *SeriesService) List(ctx context.Context) ([]Series, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT id, title, slug, synopsis, type, status, demography, original_language, release_year, access, publication_status, published_at, public_at, cover_storage_key, group_id, created_at, updated_at FROM series ORDER BY created_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Series
+	for rows.Next() {
+		var st Series
+		var gid, coverKey sql.NullString
+		var pubAt, publishedAt sql.NullTime
+		var releaseYear sql.NullInt32
+		if err := rows.Scan(&st.ID, &st.Title, &st.Slug, &st.Synopsis, &st.Type, &st.Status, &st.Demography, &st.OriginalLanguage, &releaseYear, &st.Access, &st.PublicationStatus, &publishedAt, &pubAt, &coverKey, &gid, &st.CreatedAt, &st.UpdatedAt); err != nil {
+			return nil, err
+		}
+		if releaseYear.Valid {
+			v := int(releaseYear.Int32)
+			st.ReleaseYear = &v
+		}
+		if pubAt.Valid {
+			st.PublicAt = pubAt.Time.Format("2006-01-02T15:04:05Z07:00")
+		}
+		if publishedAt.Valid {
+			st.PublishedAt = publishedAt.Time.Format("2006-01-02T15:04:05Z07:00")
+		}
+		if coverKey.Valid {
+			st.CoverStorageKey = coverKey.String
+		}
+		if gid.Valid {
+			st.GroupID = gid.String
+		}
+		out = append(out, st)
+	}
+	return out, rows.Err()
+}
+
+func (s *SeriesService) GetByIDs(ctx context.Context, ids []string) ([]Series, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	placeholders := make([]string, len(ids))
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		placeholders[i] = fmt.Sprintf("$%d", i+1)
+		args[i] = id
+	}
+	query := `SELECT id, title, slug, synopsis, type, status, demography, original_language, release_year, access, publication_status, published_at, public_at, cover_storage_key, group_id, created_at, updated_at FROM series WHERE id IN (` + strings.Join(placeholders, ",") + `) ORDER BY created_at DESC`
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
