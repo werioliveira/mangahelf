@@ -25,6 +25,7 @@ func (h *CatalogHandler) RegisterRoutes(r chi.Router) {
 		r.Get("/", h.listSeries)
 		r.Post("/", h.createSeries)
 		r.Get("/{id}", h.getSeries)
+	r.Get("/by-slug/{slug}", h.getSeriesBySlug)
 		r.Put("/{id}", h.updateSeries)
 		r.Delete("/{id}", h.deleteSeries)
 	})
@@ -77,6 +78,16 @@ func (h *CatalogHandler) getSeries(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, st)
 }
 
+func (h *CatalogHandler) getSeriesBySlug(w http.ResponseWriter, r *http.Request) {
+	slug := chi.URLParam(r, "slug")
+	st, err := h.seriesSvc.GetBySlug(r.Context(), slug)
+	if err != nil {
+		http.Error(w, "serie nao encontrada", http.StatusNotFound)
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
 func (h *CatalogHandler) updateSeries(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	var in services.UpdateSeriesInput
@@ -104,7 +115,7 @@ func (h *CatalogHandler) deleteSeries(w http.ResponseWriter, r *http.Request) {
 // --- Chapters ---
 
 func (h *CatalogHandler) listChapters(w http.ResponseWriter, r *http.Request) {
-	list, err := h.chapterSvc.List(r.Context())
+	list, err := h.chapterSvc.List(r.Context(), r.URL.Query().Get("series_id"))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+- Backend: SeriesService.GetBySlug + route GET /series/by-slug/{slug}
+- Backend: ChapterService.List accepts optional series_id; GET /chapters?series_id= filter
+- Frontend: public series page wired to real API (fetchSeriesBySlug, listChaptersBySeries, coverUrl via imgproxy)
+
 ### Changed
 - Auth service: fixed Register/CreateOIDCUser/GetUserByEmail to use new schema columns (status, email_verified_at)
 - Migration 0001_core: added seed data (roles, permissions, role_permissions, user_roles) for admin user

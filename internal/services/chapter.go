@@ -92,8 +92,15 @@ func (s *ChapterService) Create(ctx context.Context, in CreateChapterInput) (Cha
 	return ch, nil
 }
 
-func (s *ChapterService) List(ctx context.Context) ([]Chapter, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT id, series_id, number, title, state, access, public_at, created_at, updated_at FROM chapters ORDER BY created_at DESC")
+func (s *ChapterService) List(ctx context.Context, seriesID ...string) ([]Chapter, error) {
+	query := "SELECT id, series_id, number, title, state, access, public_at, created_at, updated_at FROM chapters"
+	args := []any{}
+	if len(seriesID) > 0 && seriesID[0] != "" {
+		query += " WHERE series_id=$1"
+		args = append(args, seriesID[0])
+	}
+	query += " ORDER BY created_at DESC"
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

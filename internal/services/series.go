@@ -189,6 +189,37 @@ func (s *SeriesService) Get(ctx context.Context, id string) (Series, error) {
 	return st, nil
 }
 
+func (s *SeriesService) GetBySlug(ctx context.Context, slug string) (Series, error) {
+	var st Series
+	var gid, coverKey sql.NullString
+	var pubAt, publishedAt sql.NullTime
+	var releaseYear sql.NullInt32
+	err := s.db.QueryRowContext(ctx,
+		`SELECT id, title, slug, synopsis, type, status, demography, original_language, release_year, access, publication_status, published_at, public_at, cover_storage_key, group_id, created_at, updated_at FROM series WHERE slug=$1`,
+		slug,
+	).Scan(&st.ID, &st.Title, &st.Slug, &st.Synopsis, &st.Type, &st.Status, &st.Demography, &st.OriginalLanguage, &releaseYear, &st.Access, &st.PublicationStatus, &publishedAt, &pubAt, &coverKey, &gid, &st.CreatedAt, &st.UpdatedAt)
+	if err != nil {
+		return Series{}, err
+	}
+	if releaseYear.Valid {
+		v := int(releaseYear.Int32)
+		st.ReleaseYear = &v
+	}
+	if pubAt.Valid {
+		st.PublicAt = pubAt.Time.Format("2006-01-02T15:04:05Z07:00")
+	}
+	if publishedAt.Valid {
+		st.PublishedAt = publishedAt.Time.Format("2006-01-02T15:04:05Z07:00")
+	}
+	if coverKey.Valid {
+		st.CoverStorageKey = coverKey.String
+	}
+	if gid.Valid {
+		st.GroupID = gid.String
+	}
+	return st, nil
+}
+
 func (s *SeriesService) Update(ctx context.Context, id string, in UpdateSeriesInput) (Series, error) {
 	st, err := s.Get(ctx, id)
 	if err != nil {

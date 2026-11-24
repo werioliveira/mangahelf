@@ -3,6 +3,12 @@
 import useSWR from "swr";
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080";
+export const IMGPROXY_URL = process.env.NEXT_PUBLIC_IMGPROXY_URL || "http://localhost:8081";
+
+export function coverUrl(storageKey: string | null | undefined): string | null {
+  if (!storageKey) return null;
+  return `${IMGPROXY_URL}/insecure/plain/s3://mangashelf/${storageKey}`;
+}
 
 export type Chapter = {
   id: string;
@@ -11,6 +17,7 @@ export type Chapter = {
   title: string;
   state: string;
   access: string;
+  created_at: string;
 };
 
 export type Page = {
@@ -50,6 +57,26 @@ export type Setting = {
   updated_at: string;
 };
 
+export type Series = {
+  id: string;
+  title: string;
+  slug: string;
+  synopsis: string;
+  type: string;
+  status: string;
+  demography: string;
+  original_language: string;
+  release_year: number | null;
+  access: string;
+  publication_status: string;
+  published_at: string | null;
+  public_at: string | null;
+  cover_storage_key: string | null;
+  group_id: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
 export type ThemeSettings = {
   primary: string;
   secondary: string;
@@ -74,6 +101,14 @@ export async function searchSeries(
   const params = new URLSearchParams({ q: query, limit: String(limit), offset: String(offset) });
   if (publicOnly) params.set("public_only", "true");
   return fetchJson<SearchSeriesResponse>(`/search?${params}`);
+}
+
+export async function fetchSeriesBySlug(slug: string): Promise<Series | null> {
+  return fetchJson<Series | null>(`/series/by-slug/${encodeURIComponent(slug)}`);
+}
+
+export async function listChaptersBySeries(seriesId: string): Promise<Chapter[]> {
+  return fetchJson<Chapter[]>(`/chapters?series_id=${encodeURIComponent(seriesId)}`);
 }
 
 export async function fetchSettings(group?: string): Promise<SettingsResponse> {
