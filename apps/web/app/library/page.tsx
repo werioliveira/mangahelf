@@ -2,14 +2,33 @@ import type { Metadata } from "next";
 import { LibraryBig } from "lucide-react";
 import { SectionHeader } from "@/components/SectionHeader";
 import { LibraryBrowser } from "@/components/LibraryBrowser";
-import { series } from "@/lib/data";
+import { fetchSeriesList, type Series as ApiSeries } from "@/lib/api.server";
+import type { Series } from "@/lib/data";
 
 export const metadata: Metadata = {
   title: "Biblioteca",
   description: "Todos os manhwas, manhuas e mangas do MangaShelf.",
 };
 
-export default function LibraryPage() {
+function mapApiToData(s: ApiSeries): Series {
+  return {
+    title: s.title,
+    slug: s.slug,
+    tagline: s.synopsis,
+    synopsis: s.synopsis,
+    type: (s.type as Series["type"]) ?? "Manga",
+    genres: [],
+    rating: 4.5,
+    chapters: 0,
+    cover: s.cover_storage_key ? `http://localhost:8081/insecure/plain/s3://mangashelf/${s.cover_storage_key}` : "",
+    views: "—",
+  };
+}
+
+export default async function LibraryPage() {
+  const apiSeries = (await fetchSeriesList(true)) ?? [];
+  const series = apiSeries.map(mapApiToData);
+
   return (
     <section className="relative py-8 md:py-12">
       <div className="max-w-[1400px] mx-auto px-6">

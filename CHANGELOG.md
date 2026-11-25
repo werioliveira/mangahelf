@@ -25,6 +25,9 @@
 - Página de série (`/manga/[slug]`): corrigida importação de `fetchSeriesBySlug`/`listChaptersBySeries`/`coverUrl` para vir de `@/lib/api.server` (Server Component) em vez de `@/lib/api` (client-only), eliminando o erro "Attempted to call fetchSeriesBySlug() from the server"
 - Página de série: corrigido `Cannot read properties of null (reading 'sort')` — `listChaptersBySeries` agora trata retorno null com `?? []` antes do `.sort()`
 - Padrão Next.js corrigido: `api.server.ts` contém todas as funções de fetch server-side (`fetchSeriesBySlug`, `listChaptersBySeries`, `lookupChapterPages`, `searchSeries`, `fetchSettings`, `updateSetting`); `api.ts` (`"use client"`) contém apenas SWR hooks (`useSearchSeries`, `useSettings`, `useThemeSettings`, `useChapterLookup`, `useChapterPages`, `useChapterLookupAndPages`) + tipos + `coverUrl`; páginas server-side importam de `@/lib/api.server`, nunca de `@/lib/api`
+- Página do leitor de capítulos (`/manga/[slug]/capitulos/[n]`): reescrita para usar a API real (`lookupChapterPages`) em vez de mock data (`@/lib/data`); navegação entre capítulos funcionando
+- Página de ranking (`/ranking`): reescrita para usar a API real (`fetchSeriesList`) em vez de mock data (`@/lib/data`)
+- Página de biblioteca (`/library`): reescrita para usar a API real (`fetchSeriesList`) em vez de mock data (`@/lib/data`); mapeamento de tipo API → tipo componente
 
 ## 0.3.0 — 2026-11-24 · Frontend Público e Catálogo API
 ### Adicionado
