@@ -2,16 +2,16 @@
 
 import {
   API_URL, Badge, Btn, Empty, Field, Icon, Modal, PageHeader, Panel, SearchBox, Spinner, Th,
-  errMsg, fmtDate, inputCls, useToast, StatCard,
+  errMsg, fmtDate, inputCls, useToast,
 } from "../_components/ui";
+import { useEffect, useMemo, useState } from "react";
 
 type Plan = {
   id: string;
   name: string;
-  price: string;
   duration: number;
   perks: string[];
-  is_active: boolean;
+  created_at: string;
 };
 
 async function fetchPlans() {
@@ -31,6 +31,25 @@ async function patchPlan(id: string, body: Record<string, unknown>) {
   return res.json();
 }
 
+async function createPlan(body: Record<string, unknown>) {
+  const res = await fetch(`${API_URL}/admin/vip/plans`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error("Erro ao criar plano");
+  return res.json();
+}
+
+async function removePlan(id: string) {
+  const res = await fetch(`${API_URL}/admin/vip/plans/${id}`, {
+    method: "DELETE",
+    credentials: "include",
+  });
+  if (!res.ok) throw new Error("Erro ao excluir");
+}
+
 export default function VipPage() {
   const [plans, setPlans] = useState<Plan[]>([]);
   const [loading, setLoading] = useState(true);
@@ -42,6 +61,9 @@ export default function VipPage() {
   const [editDuration, setEditDuration] = useState("");
   const [saving, setSaving] = useState(false);
   const [toDelete, setToDelete] = useState<Plan | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [newDuration, setNewDuration] = useState("");
   const toast = useToast();
 
   useEffect(() => {
@@ -79,15 +101,28 @@ export default function VipPage() {
     }
   };
 
+  const create = async () => {
+    if (!newName || !newDuration) return;
+    setCreating(true);
+    try {
+      await createPlan({ name: newName, duration: parseInt(newDuration) || 0, perks: "{}" });
+      setNewName("");
+      setNewDuration("");
+      const data = await fetchPlans();
+      setPlans(data ?? []);
+      toast.show("Plano criado.");
+    } catch (e) {
+      toast.show(errMsg(e, "Erro ao criar plano"), false);
+    } finally {
+      setCreating(false);
+    }
+  };
+
   const remove = async () => {
     if (!toDelete) return;
     setSaving(true);
     try {
-      const res = await fetch(`${API_URL}/admin/vip/plans/${toDelete.id}`, {
-        method: "DELETE",
-        credentials: "include",
-      });
-      if (!res.ok) throw new Error("Erro ao excluir");
+      await removePlan(toDelete.id);
       setPlans((p) => p.filter((p) => p.id !== toDelete.id));
       toast.show("Plano excluído.");
       setToDelete(null);
@@ -98,12 +133,6 @@ export default function VipPage() {
     }
   };
 
-  const newBtn = (
-    <Btn onClick={() => toast.show("Criação de plano não implementada.", false)}>
-      <Icon name="plus" /> Novo plano
-    </Btn>
-  );
-
   if (loading) return <Spinner label="Carregando planos VIP…" />;
 
   return (
@@ -111,7 +140,9 @@ export default function VipPage() {
       <PageHeader
         title="Planos VIP"
         subtitle={`${plans.length} plano(s) cadastrado(s). Gerencie assinaturas e benefícios.`}
-        action={newBtn}
+        action={
+          <Btn onClick={() => setCreating(!creating)}><Icon name="plus" /> Novo plano</Btn>
+        }
       />
 
       {error && (
@@ -124,13 +155,31 @@ export default function VipPage() {
         <SearchBox value={query} onChange={setQuery} placeholder="Buscar por nome do plano" />
       </div>
 
+      {creating && (
+        <Panel>
+          <PageHeader title="Novo plano VIP" subtitle="Cadastre um plano de assinatura." />
+          <div className="grid gap-4 md:grid-cols-2">
+            <Field label="Nome">
+              <input value={newName} onChange={(e) => setNewName(e.target.value)} className={inputCls} />
+            </Field>
+            <Field label="Duração (dias)">
+              <input type="number" value={newDuration} onChange={(e) => setNewDuration(e.target.value)} className={inputCls} />
+            </Field>
+            <div className="flex justify-end gap-2">
+              <Btn variant="ghost" onClick={() => setCreating(false)}>Cancelar</Btn>
+              <Btn onClick={create} disabled={creating}>{creating ? "Criando…" : "Criar plano"}</Btn>
+            </div>
+          </div>
+        </Panel>
+      )}
+
       <Panel>
         {visible.length === 0 ? (
           <Empty
             icon="crown"
             title={plans.length === 0 ? "Nenhum plano VIP cadastrado" : "Nada encontrado"}
             text={plans.length === 0 ? "Cadastre o primeiro plano para começar." : "Tente outro termo de busca."}
-            action={plans.length === 0 ? newBtn : undefined}
+            action={plans.length === 0 ? <Btn onClick={() => setCreating(true)}><Icon name="plus" /> Criar primeiro plano</Btn> : undefined}
           />
         ) : (
           <div className="overflow-x-auto">
@@ -138,10 +187,8 @@ export default function VipPage() {
               <thead className="border-b border-white/5 bg-white/[0.02]">
                 <tr>
                   <Th>Nome</Th>
-                  <Th>Preço</Th>
                   <Th>Duração</Th>
                   <Th>Benefícios</Th>
-                  <Th right>Status</Th>
                   <Th right>Ações</Th>
                 </tr>
               </thead>
@@ -149,14 +196,8 @@ export default function VipPage() {
                 {visible.map((p) => (
                   <tr key={p.id} className="transition-colors hover:bg-white/[0.03]">
                     <td className="px-5 py-3.5 font-medium text-slate-100">{p.name}</td>
-                    <td className="px-5 py-3.5 text-slate-300">{p.price}</td>
                     <td className="px-5 py-3.5 font-mono text-xs text-slate-300">{p.duration} dias</td>
                     <td className="px-5 py-3.5 text-slate-300">{Array.isArray(p.perks) ? p.perks.join(", ") : "—"}</td>
-                    <td className="px-5 py-3.5 text-right">
-                      <Badge tone={p.is_active ? "green" : "gray"}>
-                        {p.is_active ? "Ativo" : "Inativo"}
-                      </Badge>
-                    </td>
                     <td className="px-5 py-3.5">
                       <div className="flex justify-end gap-1">
                         <button
@@ -228,5 +269,3 @@ export default function VipPage() {
     </div>
   );
 }
-
-import { useEffect, useMemo, useState } from "react";

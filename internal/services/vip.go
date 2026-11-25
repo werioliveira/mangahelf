@@ -304,3 +304,17 @@ func (s *VipService) UpdatePlan(ctx context.Context, planID string, in VipPlanUp
 	_, err = s.db.ExecContext(ctx, query, args...)
 	return err
 }
+
+// DeletePlan remove um plano VIP existente.
+func (s *VipService) DeletePlan(ctx context.Context, planID string) error {
+	var exists bool
+	err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM vip_plans WHERE id=$1)", planID).Scan(&exists)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return errors.New("plano nao encontrado")
+	}
+	_, err = s.db.ExecContext(ctx, "DELETE FROM vip_plans WHERE id=$1", planID)
+	return err
+}

@@ -47,6 +47,7 @@ func (h *VipHandler) RegisterRoutes(r chi.Router) {
 		r.Get("/plans", h.listPlans)
 		r.Post("/plans", h.createPlan)
 		r.Patch("/plans/{id}", h.updatePlan)
+		r.Delete("/plans/{id}", h.deletePlan)
 	})
 }
 
@@ -78,6 +79,23 @@ func (h *VipHandler) updatePlan(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *VipHandler) deletePlan(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	if id == "" {
+		http.Error(w, "plan_id invalido", http.StatusBadRequest)
+		return
+	}
+	if err := h.vipSvc.DeletePlan(r.Context(), id); err != nil {
+		if err.Error() == "plano nao encontrado" {
+			http.Error(w, err.Error(), http.StatusNotFound)
+			return
+		}
+		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

@@ -28,6 +28,11 @@
 - Página do leitor de capítulos (`/manga/[slug]/capitulos/[n]`): reescrita para usar a API real (`lookupChapterPages`) em vez de mock data (`@/lib/data`); navegação entre capítulos funcionando
 - Página de ranking (`/ranking`): reescrita para usar a API real (`fetchSeriesList`) em vez de mock data (`@/lib/data`)
 - Página de biblioteca (`/library`): reescrita para usar a API real (`fetchSeriesList`) em vez de mock data (`@/lib/data`); mapeamento de tipo API → tipo componente
+- Página VIP do usuário (`/vip`): status de assinatura, resgate de voucher, lista de planos conectada à API (`/vip/plans`, `/vip/me`, `/vip/voucher`)
+- Página VIP admin (`/admin/vip`): listar, criar, editar e excluir planos; corrigidos tipos (removidos `price`/`is_active` inexistentes); endpoint DELETE `/admin/vip/plans/{id}` adicionado
+- Serviço VIP (Go): `CreatePlan`, `ListPlans`, `GrantVip`, `RedeemVoucher`, `GetVipStatus`, `CreateVoucher`, `UpdatePlan`, `DeletePlan` implementados
+- Handler VIP (Go): rotas `/vip/plans`, `/vip/grant`, `/vip/voucher`, `/vip/me`, `/admin/vip/plans` registradas
+- Resolvedor CanRead integrado ao endpoint `/chapters/{id}/pages` (proteção VIP/early/vip_only)
 
 ## 0.3.0 — 2026-11-24 · Frontend Público e Catálogo API
 ### Adicionado
