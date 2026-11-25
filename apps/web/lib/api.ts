@@ -57,6 +57,11 @@ export type Setting = {
   updated_at: string;
 };
 
+export type SettingsResponse = {
+  settings: Setting[];
+  total: number;
+};
+
 export type Series = {
   id: string;
   title: string;
@@ -82,66 +87,6 @@ export type ThemeSettings = {
   secondary: string;
   accent: string;
 };
-
-export type SettingsResponse = {
-  settings: Setting[];
-  total: number;
-};
-
-// ---------------------------------------------------------------------------
-// Fetch cru (Server Components) — sem deduplicação automática
-// ---------------------------------------------------------------------------
-
-export async function searchSeries(
-  query: string,
-  limit = 20,
-  offset = 0,
-  publicOnly = false,
-): Promise<SearchSeriesResponse> {
-  const params = new URLSearchParams({ q: query, limit: String(limit), offset: String(offset) });
-  if (publicOnly) params.set("public_only", "true");
-  return fetchJson<SearchSeriesResponse>(`/search?${params}`);
-}
-
-export async function fetchSeriesBySlug(slug: string): Promise<Series | null> {
-  return fetchJson<Series | null>(`/series/by-slug/${encodeURIComponent(slug)}`);
-}
-
-export async function fetchSeriesList(publicOnly = false): Promise<Series[]> {
-  const params = new URLSearchParams();
-  if (publicOnly) params.set("public_only", "true");
-  return fetchJson<Series[]>(`/series?${params}`);
-}
-
-export async function listChaptersBySeries(seriesId: string): Promise<Chapter[]> {
-  return fetchJson<Chapter[]>(`/chapters?series_id=${encodeURIComponent(seriesId)}`);
-}
-
-export async function fetchSettings(group?: string): Promise<SettingsResponse> {
-  const params = new URLSearchParams();
-  if (group) params.set("group", group);
-  return fetchJson<SettingsResponse>(`/admin/settings?${params}`);
-}
-
-export async function updateSetting(
-  key: string,
-  value: unknown,
-  type?: string,
-  settingGroup?: string,
-): Promise<void> {
-  const body: Record<string, unknown> = { value };
-  if (type) body.type = type;
-  if (settingGroup) body.setting_group = settingGroup;
-  const res = await fetch(`${API_URL}/admin/settings/${key}`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" }, credentials: "include",
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`Falha ao atualizar ${key}: ${res.status} ${text}`);
-  }
-}
 
 // ---------------------------------------------------------------------------
 // SWR hooks (Client Components) — deduplicação automática
@@ -189,47 +134,6 @@ export function useThemeSettings() {
     { revalidateOnFocus: false, dedupingInterval: 60_000 },
   );
 }
-
-async function fetchJson<T>(path: string): Promise<T> {
-  const res = await fetch(`${API_URL}${path}`, { cache: "no-store", credentials: "include" });
-  if (!res.ok) {
-    throw new Error(`Falha ao buscar ${path}: ${res.status}`);
-  }
-  return res.json();
-}
-
-export async function lookupChapter(slug: string, number: number): Promise<Chapter | null> {
-  const data = await fetchJson<Chapter | null>(
-    `/chapters/lookup?series_slug=${encodeURIComponent(slug)}&number=${number}`,
-  );
-  if (!resOk(data)) return null;
-  return data as Chapter;
-}
-
-function resOk(data: any): data is Chapter {
-  return data != null && typeof data.id === "string";
-}
-
-export async function getChapterPages(chapterId: string, variant = "full"): Promise<ChapterPagesResponse> {
-  return fetchJson<ChapterPagesResponse>(
-    `/chapters/${chapterId}/pages?variant=${encodeURIComponent(variant)}`,
-  );
-}
-
-export async function lookupChapterPages(
-  slug: string,
-  number: number,
-  variant = "full",
-): Promise<{ chapter: Chapter; pages: ChapterPagesResponse } | null> {
-  const chapter = await lookupChapter(slug, number);
-  if (!chapter) return null;
-  const pages = await getChapterPages(chapter.id, variant);
-  return { chapter, pages };
-}
-
-// ---------------------------------------------------------------------------
-// SWR hooks (Client Components) — deduplicação automática
-// ---------------------------------------------------------------------------
 
 export function useChapterLookup(slug: string | null, number: number | null) {
   return useSWR<Chapter | null>(

@@ -4,7 +4,7 @@ import Image from "next/image";
 import { notFound } from "next/navigation";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { bySlug } from "@/lib/data";
-import { lookupChapterPages } from "@/lib/api";
+import { lookupChapterPages } from "@/lib/api.server";
 
 type Props = { params: Promise<{ slug: string; n: string }> };
 

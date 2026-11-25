@@ -24,6 +24,7 @@
 - Home page: design restaurado com `HeroCarousel`, `Top10`, `PopularList`, `UpdateCard`, alimentado pela API real (`/series?public_only=true`, `/chapters?series_id=`) em vez de mockdata (`@/lib/data`)
 - Página de série (`/manga/[slug]`): corrigida importação de `fetchSeriesBySlug`/`listChaptersBySeries`/`coverUrl` para vir de `@/lib/api.server` (Server Component) em vez de `@/lib/api` (client-only), eliminando o erro "Attempted to call fetchSeriesBySlug() from the server"
 - Página de série: corrigido `Cannot read properties of null (reading 'sort')` — `listChaptersBySeries` agora trata retorno null com `?? []` antes do `.sort()`
+- Padrão Next.js corrigido: `api.server.ts` contém todas as funções de fetch server-side (`fetchSeriesBySlug`, `listChaptersBySeries`, `lookupChapterPages`, `searchSeries`, `fetchSettings`, `updateSetting`); `api.ts` (`"use client"`) contém apenas SWR hooks (`useSearchSeries`, `useSettings`, `useThemeSettings`, `useChapterLookup`, `useChapterPages`, `useChapterLookupAndPages`) + tipos + `coverUrl`; páginas server-side importam de `@/lib/api.server`, nunca de `@/lib/api`
 
 ## 0.3.0 — 2026-11-24 · Frontend Público e Catálogo API
 ### Adicionado
