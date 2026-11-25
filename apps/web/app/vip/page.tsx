@@ -20,7 +20,7 @@ type VipStatus = {
 };
 
 async function fetchPlans(): Promise<Plan[]> {
-  const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080"}/vip/plans`, {
+  const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "/api"}/vip/plans`, {
     cache: "no-store",
     credentials: "include",
   });
@@ -29,7 +29,7 @@ async function fetchPlans(): Promise<Plan[]> {
 }
 
 async function fetchMyVip(): Promise<VipStatus | null> {
-  const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080"}/vip/me`, {
+  const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "/api"}/vip/me`, {
     cache: "no-store",
     credentials: "include",
   });
@@ -132,3 +132,4 @@ export default async function VipPage() {
     </section>
   );
 }
+

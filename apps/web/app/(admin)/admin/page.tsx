@@ -4,7 +4,7 @@ import {
   errMsg, fmtDate, inputCls, useToast, StatCard, type Tone,
 } from "./_components/ui";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080";
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "/api";
 
 type Series = {
   id: string;
@@ -264,3 +264,4 @@ const ACCESS_MAP: Record<string, { label: string; tone: Tone; bar: string }> = {
   early: { label: "Early", tone: "sky", bar: "bg-sky-400" },
   vip_only: { label: "VIP", tone: "violet", bar: "bg-violet-400" },
 };
+

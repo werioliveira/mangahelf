@@ -2,7 +2,7 @@
 
 import useSWR from "swr";
 
-export const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080";
+export const API_URL = process.env.NEXT_PUBLIC_API_URL || "/api";
 export const IMGPROXY_URL = process.env.NEXT_PUBLIC_IMGPROXY_URL || "http://localhost:8081";
 
 export function coverUrl(storageKey: string | null | undefined): string | null {
@@ -89,6 +89,28 @@ export type ThemeSettings = {
 };
 
 // ---------------------------------------------------------------------------
+// Fetch com autenticação (client) — trata 401 redirecionando para login
+// ---------------------------------------------------------------------------
+
+async function fetchAuth(url: string, options: RequestInit = {}): Promise<Response> {
+  const res = await fetch(`${API_URL}${url}`, { ...options, credentials: "include" });
+  if (res.status === 401 && typeof window !== "undefined") {
+    window.location.href = "/auth/login";
+  }
+  return res;
+}
+
+export { fetchAuth };
+
+async function fetchJson<T>(path: string): Promise<T> {
+  const res = await fetchAuth(path);
+  if (!res.ok) {
+    throw new Error(`Falha ao buscar ${path}: ${res.status}`);
+  }
+  return res.json();
+}
+
+// ---------------------------------------------------------------------------
 // SWR hooks (Client Components) — deduplicação automática
 // ---------------------------------------------------------------------------
 
@@ -96,7 +118,7 @@ export function useSearchSeries(query: string, limit = 20, publicOnly = false) {
   return useSWR<SearchSeriesResponse | null>(
     query ? `/search?q=${encodeURIComponent(query)}&limit=${limit}&public_only=${publicOnly}` : null,
     async (url: string) => {
-      const res = await fetch(`${API_URL}${url}`, { cache: "no-store", credentials: "include" });
+      const res = await fetchAuth(url);
       if (!res.ok) return { query, limit, offset: 0, total: 0, results: [] };
       return res.json();
     },
@@ -108,7 +130,7 @@ export function useSettings(group?: string) {
   return useSWR<SettingsResponse | null>(
     group ? `/admin/settings?group=${encodeURIComponent(group)}` : "/admin/settings",
     async (url: string) => {
-      const res = await fetch(`${API_URL}${url}`, { cache: "no-store", credentials: "include" });
+      const res = await fetchAuth(url);
       if (!res.ok) return { settings: [], total: 0 };
       return res.json();
     },
@@ -120,7 +142,7 @@ export function useThemeSettings() {
   return useSWR<ThemeSettings | null>(
     "/admin/settings?group=ui",
     async (url: string) => {
-      const res = await fetch(`${API_URL}${url}`, { cache: "no-store", credentials: "include" });
+      const res = await fetchAuth(url);
       if (!res.ok) return null;
       const data = await res.json();
       const settings = data.settings ?? [];
@@ -139,7 +161,7 @@ export function useChapterLookup(slug: string | null, number: number | null) {
   return useSWR<Chapter | null>(
     slug && number ? `/chapters/lookup?series_slug=${encodeURIComponent(slug)}&number=${number}` : null,
     async (url: string) => {
-      const res = await fetch(`${API_URL}${url}`, { cache: "no-store", credentials: "include" });
+      const res = await fetchAuth(url);
       if (!res.ok) return null;
       return res.json();
     },
@@ -151,7 +173,7 @@ export function useChapterPages(chapterId: string | null, variant = "full") {
   return useSWR<ChapterPagesResponse | null>(
     chapterId ? `/chapters/${chapterId}/pages?variant=${encodeURIComponent(variant)}` : null,
     async (url: string) => {
-      const res = await fetch(`${API_URL}${url}`, { cache: "no-store", credentials: "include" });
+      const res = await fetchAuth(url);
       if (!res.ok) return [];
       return res.json();
     },
@@ -177,3 +199,4 @@ export function useChapterLookupAndPages(slug: string | null, number: number | n
     isReady: !!chapter && (!!pages || chapter == null),
   };
 }
+

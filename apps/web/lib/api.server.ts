@@ -84,8 +84,13 @@ export type ThemeSettings = {
   accent: string;
 };
 
+async function fetchAuthServer(url: string, options: RequestInit = {}): Promise<Response> {
+  const res = await fetch(`${API_URL}${url}`, { ...options, credentials: "include" });
+  return res;
+}
+
 async function fetchJson<T>(path: string): Promise<T> {
-  const res = await fetch(`${API_URL}${path}`, { cache: "no-store" });
+  const res = await fetchAuthServer(path);
   if (!res.ok) {
     throw new Error(`Falha ao buscar ${path}: ${res.status}`);
   }
@@ -175,3 +180,4 @@ export async function lookupChapterPages(
   const pages = await getChapterPages(chapter.id, variant);
   return { chapter, pages };
 }
+

@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { Mail, Lock, ArrowRight, UserPlus, Github, Chrome } from "lucide-react";
 import { btnPrimary, btnOutline } from "@/lib/ui";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080";
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "/api";
 
 export default function RegisterPage() {
   const [name, setName] = useState("");
@@ -197,3 +197,4 @@ export default function RegisterPage() {
     </section>
   );
 }
+

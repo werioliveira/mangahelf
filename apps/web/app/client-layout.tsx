@@ -11,6 +11,21 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
   const isAdmin = pathname.startsWith("/admin");
   const { data: theme } = useThemeSettings();
 
+  // Intercepta respostas 401 globalmente e redireciona para o login
+  useEffect(() => {
+    const originalFetch = window.fetch;
+    window.fetch = async (...args: Parameters<typeof fetch>): Promise<Response> => {
+      const res = await originalFetch(...args);
+      if (res.status === 401) {
+        window.location.href = "/auth/login";
+      }
+      return res;
+    };
+    return () => {
+      window.fetch = originalFetch;
+    };
+  }, []);
+
   // Injetar cores do CMS como CSS variables no <html>
   useEffect(() => {
     if (!theme) return;

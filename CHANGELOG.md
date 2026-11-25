@@ -33,6 +33,11 @@
 - Serviço VIP (Go): `CreatePlan`, `ListPlans`, `GrantVip`, `RedeemVoucher`, `GetVipStatus`, `CreateVoucher`, `UpdatePlan`, `DeletePlan` implementados
 - Handler VIP (Go): rotas `/vip/plans`, `/vip/grant`, `/vip/voucher`, `/vip/me`, `/admin/vip/plans` registradas
 - Resolvedor CanRead integrado ao endpoint `/chapters/{id}/pages` (proteção VIP/early/vip_only)
+- Sessão: `sm.Lifetime` (24h) e `sm.IdleTimeout` (4h) configurados no scs
+- Sessão: cookie `ms_session` com `SameSite=Lax` — Next.js `rewrites` proxy `/api/*` → backend na mesma origem, resolvendo envio de cookie em `fetch()` cross-port (`localhost:3000` → `localhost:8080`)
+- Frontend: `API_URL` passa a ser `/api` (relativo, mesma origem) via `NEXT_PUBLIC_API_URL=/api` no `.env`
+- Frontend: `fetchAuth` em `api.ts` com redirecionamento automático para `/auth/login` em 401; interceptador global de 401 em `client-layout.tsx`
+- Backend: `api.server.ts` usa `http://localhost:8080` diretamente (server-to-server, sem restrição SameSite)
 
 ## 0.3.0 — 2026-11-24 · Frontend Público e Catálogo API
 ### Adicionado

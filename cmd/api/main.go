@@ -98,6 +98,8 @@ func main() {
 	sm.Cookie.Secure = cfg.Env == "production"
 	sm.Cookie.HttpOnly = true
 	sm.Cookie.SameSite = http.SameSiteLaxMode
+	sm.Lifetime = 24 * time.Hour
+	sm.IdleTimeout = 4 * time.Hour
 	r.Use(sm.LoadAndSave)
 	r.Use(auth.CSRFMiddleware(sm))
 

@@ -15,7 +15,7 @@ export function VipRedeemForm({ myVip }: { myVip: { has_active_vip: boolean; pla
     setRedeeming(true);
     setError("");
     try {
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080"}/vip/voucher`, {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "/api"}/vip/voucher`, {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
@@ -59,3 +59,4 @@ export function VipRedeemForm({ myVip }: { myVip: { has_active_vip: boolean; pla
     </div>
   );
 }
+
