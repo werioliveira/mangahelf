@@ -21,7 +21,9 @@
 - Migração `0014_series_seed`: seed de séries e capítulos de desenvolvimento (inclui série VIP-only e capítulo rascunho para testar controle de acesso)
 - Frontend: `next.config.ts` `images.remotePatterns` permite `http://localhost:8081/insecure/plain/**` (imgproxy) para `next/image` sem erro de host não configurado
 - Home page: design restaurado com `HeroCarousel`, `Top10`, `PopularList`, `UpdateCard`, alimentado pela API real (`/series?public_only=true`, `/chapters?series_id=`) em vez de mockdata (`@/lib/data`)
+- Home page: design restaurado com `HeroCarousel`, `Top10`, `PopularList`, `UpdateCard`, alimentado pela API real (`/series?public_only=true`, `/chapters?series_id=`) em vez de mockdata (`@/lib/data`)
 - Página de série (`/manga/[slug]`): corrigida importação de `fetchSeriesBySlug`/`listChaptersBySeries`/`coverUrl` para vir de `@/lib/api.server` (Server Component) em vez de `@/lib/api` (client-only), eliminando o erro "Attempted to call fetchSeriesBySlug() from the server"
+- Página de série: corrigido `Cannot read properties of null (reading 'sort')` — `listChaptersBySeries` agora trata retorno null com `?? []` antes do `.sort()`
 
 ## 0.3.0 — 2026-11-24 · Frontend Público e Catálogo API
 ### Adicionado

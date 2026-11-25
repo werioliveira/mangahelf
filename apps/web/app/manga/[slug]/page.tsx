@@ -35,7 +35,8 @@ export default async function SeriesPage({ params }: Props) {
   const s = await fetchSeriesBySlug(slug);
   if (!s) notFound();
 
-  const chapters = (await listChaptersBySeries(s.id)).sort((a, b) => b.number - a.number);
+  const chaptersRaw = await listChaptersBySeries(s.id);
+  const chapters = (chaptersRaw ?? []).sort((a, b) => b.number - a.number);
   const latest = chapters[0]?.number ?? 0;
 
   return (
