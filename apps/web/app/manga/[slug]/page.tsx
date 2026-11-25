@@ -11,7 +11,7 @@ import {
   listChaptersBySeries,
   type Series,
   type Chapter,
-} from "@/lib/api";
+} from "@/lib/api.server";
 
 type Props = { params: Promise<{ slug: string }> };
 
