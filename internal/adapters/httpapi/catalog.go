@@ -72,7 +72,11 @@ func (h *CatalogHandler) getSeries(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	st, err := h.seriesSvc.Get(r.Context(), id)
 	if err != nil {
-		http.Error(w, "serie nao encontrada", http.StatusNotFound)
+		if errors.Is(err, sql.ErrNoRows) {
+			http.Error(w, "serie nao encontrada", http.StatusNotFound)
+			return
+		}
+		http.Error(w, "erro interno", http.StatusInternalServerError)
 		return
 	}
 	writeJSON(w, http.StatusOK, st)

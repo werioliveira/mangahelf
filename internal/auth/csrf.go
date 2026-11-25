@@ -1,72 +1,73 @@
 package auth
 
 import (
+	"crypto/rand"
 	"crypto/subtle"
+	"encoding/hex"
 	"net/http"
-	"strings"
 
 	"github.com/alexedwards/scs/v2"
 )
 
-type CSRFConfig struct {
-	AllowedOrigins map[string]struct{}
-	TrustedProxies []string
+// generateToken produz um token aleatório hexadecimal de n bytes.
+func generateToken(n int) (string, error) {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
 }
 
-func CSRFMiddleware(cfg Config, sm *scs.SessionManager) func(http.Handler) http.Handler {
-	allowed := cfg.AllowedOrigins
+// CSRFMiddleware valida o token CSRF (cabeçalho X-CSRF-Token) em requisições
+// que alteram estado (POST/PUT/PATCH/DELETE). Requisições seguras (GET/HEAD/OPTIONS)
+// recebem/giram o token no cookie de sessão e expõem-no no cabeçalho X-CSRF-Token
+// para que clientes (web e mobile) possam lê-lo e enviá-lo de volta.
+//
+// Rotas de estabelecimento de sessão (/auth/login, /auth/register) são isentas,
+// pois não há sessão prévia a fixar.
+func CSRFMiddleware(sm *scs.SessionManager) func(http.Handler) http.Handler {
+	exempt := map[string]bool{
+		"/auth/login":    true,
+		"/auth/register": true,
+	}
+
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			switch r.Method {
-			case http.MethodGet, http.MethodHead, http.MethodOptions:
+			// Sempre garante/rotaciona o token CSRF na sessão para requisições seguras.
+			if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions {
+				token := sm.GetString(r.Context(), "csrf")
+				if token == "" {
+					t, err := generateToken(32)
+					if err != nil {
+						http.Error(w, "erro interno", http.StatusInternalServerError)
+						return
+					}
+					token = t
+					sm.Put(r.Context(), "csrf", token)
+				}
+				w.Header().Set("X-CSRF-Token", token)
 				next.ServeHTTP(w, r)
 				return
 			}
 
-			if s := r.Header.Get("Sec-Fetch-Site"); s != "" && s != "same-origin" && s != "none" {
-				http.Error(w, "CSRF: invalid fetch site", http.StatusForbidden)
+			// Estabelecimento de sessão: não valida CSRF (não há sessão prévia).
+			if exempt[r.URL.Path] {
+				next.ServeHTTP(w, r)
 				return
 			}
 
-			if o := r.Header.Get("Origin"); o != "" {
-				if _, ok := allowed[o]; !ok {
-					http.Error(w, "CSRF: invalid origin", http.StatusForbidden)
-					return
-				}
-			}
-
-			if strings.HasPrefix(r.URL.Path, "/admin/") {
-				if r.Header.Get("Sec-Fetch-Site") == "cross-site" || r.Header.Get("X-MS-Admin") != "1" {
-					http.Error(w, "CSRF: admin requires same-origin", http.StatusForbidden)
-					return
-				}
-			}
-
-			if _, authed := PrincipalFromContext(r.Context()); authed {
-				want := sm.GetString(r.Context(), "csrf")
-				got := r.Header.Get("X-CSRF-Token")
-				if want == "" || subtle.ConstantTimeCompare([]byte(want), []byte(got)) != 1 {
-					http.Error(w, "CSRF: invalid token", http.StatusForbidden)
-					return
-				}
-			} else if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
-				http.Error(w, "CSRF: invalid content type", http.StatusForbidden)
+			// Requisições que alteram estado exigem token CSRF válido.
+			token := sm.GetString(r.Context(), "csrf")
+			if token == "" {
+				http.Error(w, "csrf token ausente", http.StatusForbidden)
 				return
 			}
-
+			provided := r.Header.Get("X-CSRF-Token")
+			if provided == "" || subtle.ConstantTimeCompare([]byte(provided), []byte(token)) == 0 {
+				http.Error(w, "csrf token invalido", http.StatusForbidden)
+				return
+			}
 			next.ServeHTTP(w, r)
 		})
-	}
-}
-
-func CSRFTokenHandler(sm *scs.SessionManager) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		token := sm.GetString(r.Context(), "csrf")
-		if token == "" {
-			http.Error(w, "no session", http.StatusUnauthorized)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"csrf_token":"` + token + `"}`))
 	}
 }

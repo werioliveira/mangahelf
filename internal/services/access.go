@@ -81,9 +81,12 @@ func (r *AccessResolver) isStaffOrEditor(ctx context.Context, userID string, gro
 	err := r.db.QueryRowContext(ctx,
 		`SELECT EXISTS(
 		 SELECT 1 FROM group_members gm
+		 JOIN roles r ON r.id = gm.role_id
 		 JOIN role_permissions rp ON rp.role_id = gm.role_id
 		 WHERE gm.user_id = $1
 		   AND gm.group_id = $2
+		   AND gm.status = 'active'
+		   AND r.status = 'active'
 		   AND rp.permission_key IN ('chapter.publish','chapter.set_access','media.manage','report.handle')
 		)`,
 		userID, groupID,
@@ -98,8 +101,10 @@ func (r *AccessResolver) isStaffOrEditor(ctx context.Context, userID string, gro
 	err = r.db.QueryRowContext(ctx,
 		`SELECT EXISTS(
 		 SELECT 1 FROM user_roles ur
+		 JOIN roles r ON r.id = ur.role_id
 		 JOIN role_permissions rp ON rp.role_id = ur.role_id
 		 WHERE ur.user_id = $1
+		   AND r.status = 'active'
 		   AND rp.permission_key IN ('chapter.publish','chapter.set_access','media.manage','report.handle')
 		)`,
 		userID,

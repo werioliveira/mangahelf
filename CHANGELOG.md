@@ -9,6 +9,13 @@
 - Endpoints públicos (`/series/by-slug/{slug}`, `/chapters?series_id=`, `/search`) expõem apenas séries/capítulos `access='public'` e `publication_status='published'`; diferenciam 404 de 500 em erros de banco
 - `GetUserByID` não popula mais `PasswordHash` no objeto devolvido (evita vazar hash argon2)
 - Migração `0011_search_vector`: coluna `search_vector` (tsvector gerado) + índice GIN em `series` para busca full-text
+- Login: bloqueio de conta (`locked_until`) após 5 falhas consecutivas por 15 minutos (rate limiting/anti-bruteforce)
+- Middleware CSRF: valida `X-CSRF-Token` em requisições que alteram estado (POST/PUT/PATCH/DELETE), isenta `/auth/login` e `/auth/register`; emite token em respostas GET
+- `isStaffOrEditor`: verifica `status='active'` em `group_members` e `roles` (revogação de associação/cargo)
+- `getSeries`: diferencia `sql.ErrNoRows` (404) de erros de banco (500)
+- Migração `0012_authz_status`: coluna `status` em `group_members` e `roles`
+- Migração `0013_cms_seed`: seed idempotente de configurações do CMS (grupos site/search/ui/internal)
+- Compatibilidade mobile: sessão por cookie (SCS) mantida para web/WebView; para app mobile nativo recomenda-se token Bearer (`Authorization`) coexistente com cookies, sem alterar o fluxo de sessão existente
 
 ## 0.3.0 — 2026-11-24 · Frontend Público e Catálogo API
 ### Adicionado

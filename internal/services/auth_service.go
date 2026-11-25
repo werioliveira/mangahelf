@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/mangashelf/mangashelf/internal/ports"
 	"github.com/alexedwards/scs/v2"
@@ -81,7 +82,19 @@ func (s *AuthService) Login(ctx context.Context, email, password string, ipAddre
 		return nil, err
 	}
 
-	// account lock check removed (no locked_until column)
+	// Conta bloqueada? (locked_until no futuro)
+	var lockedUntil sql.NullTime
+	err = s.db.QueryRowContext(ctx,
+		`SELECT locked_until FROM users WHERE id = $1`,
+		userID,
+	).Scan(&lockedUntil)
+	if err != nil {
+		return nil, err
+	}
+	if lockedUntil.Valid && lockedUntil.Time.After(time.Now()) {
+		s.recordLoginAttempt(ctx, email, ipAddress, userAgent, false, "conta bloqueada")
+		return nil, errors.New("email ou senha invalidos")
+	}
 
 	if status != "active" {
 		s.recordLoginAttempt(ctx, email, ipAddress, userAgent, false, "usuario inativo ou nao verificado")
@@ -96,12 +109,20 @@ func (s *AuthService) Login(ctx context.Context, email, password string, ipAddre
 
 	if !VerifyPassword(password, passwordHash.String) {
 		s.incrementFailedLogin(ctx, email)
-		s.recordLoginAttempt(ctx, email, ipAddress, userAgent, false, "senha invalida")
+		// Bloquear a conta após 5 falhas consecutivas por 15 minutos.
+		var attempts int
+		_ = s.db.QueryRowContext(ctx, `SELECT failed_login_attempts FROM users WHERE email=$1`, email).Scan(&attempts)
+		if attempts >= 5 {
+			s.db.ExecContext(ctx, `UPDATE users SET locked_until = now() + interval '15 minutes' WHERE email=$1`, email)
+			s.recordLoginAttempt(ctx, email, ipAddress, userAgent, false, "conta bloqueada por falhas repetidas")
+		} else {
+			s.recordLoginAttempt(ctx, email, ipAddress, userAgent, false, "senha invalida")
+		}
 		return nil, errors.New("email ou senha invalidos")
 	}
 
 	s.resetFailedLogin(ctx, email)
-	s.db.ExecContext(ctx, "UPDATE users SET last_login_at = now(), failed_login_attempts = 0 WHERE id = $1", userID)
+	s.db.ExecContext(ctx, "UPDATE users SET last_login_at = now(), failed_login_attempts = 0, locked_until = NULL WHERE id = $1", userID)
 	s.recordLoginAttempt(ctx, email, ipAddress, userAgent, true, "sucesso")
 
 	return s.GetUserByID(ctx, userID)

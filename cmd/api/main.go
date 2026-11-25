@@ -20,6 +20,7 @@ import (
 	"github.com/mangashelf/mangashelf/internal/adapters/search/postgres"
 	"github.com/mangashelf/mangashelf/internal/adapters/storage/local"
 	"github.com/mangashelf/mangashelf/internal/adapters/storage/s3"
+	"github.com/mangashelf/mangashelf/internal/auth"
 	"github.com/mangashelf/mangashelf/internal/config"
 	"github.com/mangashelf/mangashelf/internal/services"
 	"github.com/mangashelf/mangashelf/internal/services/oidc"
@@ -98,6 +99,7 @@ func main() {
 	sm.Cookie.HttpOnly = true
 	sm.Cookie.SameSite = http.SameSiteLaxMode
 	r.Use(sm.LoadAndSave)
+	r.Use(auth.CSRFMiddleware(sm))
 
 	r.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
