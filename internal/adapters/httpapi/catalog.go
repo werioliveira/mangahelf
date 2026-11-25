@@ -46,7 +46,8 @@ func decodeBody(r *http.Request, v any) error {
 // --- Series ---
 
 func (h *CatalogHandler) listSeries(w http.ResponseWriter, r *http.Request) {
-	list, err := h.seriesSvc.List(r.Context())
+	publicOnly := r.URL.Query().Get("public_only") == "true"
+	list, err := h.seriesSvc.List(r.Context(), publicOnly)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

@@ -83,6 +83,16 @@ const TYPE_LABELS: Record<string, string> = {
   json: "JSON",
 };
 
+// Opções travadas para chaves de configuração conhecidas (evita texto livre em valores restritos).
+const SETTING_OPTIONS: Record<string, string[]> = {
+  image_pipeline: ["imgproxy", "static"],
+  search_engine: ["postgres", "meilisearch"],
+  search_provider: ["postgres", "meilisearch"],
+  ui_theme: ["light", "dark", "system"],
+  registration_enabled: ["true", "false"],
+  maintenance_mode: ["true", "false"],
+};
+
 async function fetchSettings(group: Group) {
   const res = await fetch(`${API_URL}/admin/settings?group=${group}`, { credentials: "include" });
   if (!res.ok) throw new Error("Erro ao carregar configurações");
@@ -207,7 +217,19 @@ function SettingsRow({ s, isEditing, isSaving, onEdit, onSave, onCancel }: { s: 
       <td className="px-5 py-3.5">
         {isEditing ? (
           <div className="flex gap-2">
-            {s.type === "boolean" ? (
+            {s.options && s.options.length > 0 ? (
+              <select
+                value={localValue}
+                onChange={(e) => setLocalValue(e.target.value)}
+                className={`${inputCls} !w-auto`}
+              >
+                {s.options.map((o) => (
+                  <option key={o} value={o}>
+                    {o}
+                  </option>
+                ))}
+              </select>
+            ) : s.type === "boolean" ? (
               <select
                 value={localValue}
                 onChange={(e) => setLocalValue(e.target.value)}
@@ -261,6 +283,7 @@ type Setting = {
   value: string;
   type: string;
   setting_group: string;
+  options?: string[];
   updated_at: string;
 };
 
@@ -271,7 +294,13 @@ function useSettings(group: Group) {
 
   useEffect(() => {
     fetchSettings(group)
-      .then((d) => setData(d))
+      .then((d) => {
+        const settings = (d.settings ?? []).map((s) => ({
+          ...s,
+          options: SETTING_OPTIONS[s.key] ?? s.options,
+        }));
+        setData({ ...d, settings });
+      })
       .catch((e) => setError(errMsg(e, "Erro ao carregar configurações")))
       .finally(() => setIsLoading(false));
   }, [group]);

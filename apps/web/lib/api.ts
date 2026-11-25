@@ -107,6 +107,12 @@ export async function fetchSeriesBySlug(slug: string): Promise<Series | null> {
   return fetchJson<Series | null>(`/series/by-slug/${encodeURIComponent(slug)}`);
 }
 
+export async function fetchSeriesList(publicOnly = false): Promise<Series[]> {
+  const params = new URLSearchParams();
+  if (publicOnly) params.set("public_only", "true");
+  return fetchJson<Series[]>(`/series?${params}`);
+}
+
 export async function listChaptersBySeries(seriesId: string): Promise<Chapter[]> {
   return fetchJson<Chapter[]>(`/chapters?series_id=${encodeURIComponent(seriesId)}`);
 }

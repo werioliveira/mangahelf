@@ -16,6 +16,9 @@
 - Migração `0012_authz_status`: coluna `status` em `group_members` e `roles`
 - Migração `0013_cms_seed`: seed idempotente de configurações do CMS (grupos site/search/ui/internal)
 - Compatibilidade mobile: sessão por cookie (SCS) mantida para web/WebView; para app mobile nativo recomenda-se token Bearer (`Authorization`) coexistente com cookies, sem alterar o fluxo de sessão existente
+- Home page: reescrita para consumir a API real (`/series?public_only=true`, `/chapters?series_id=`) em vez de mockdata (`@/lib/data`)
+- CMS: opções travadas para chaves de configuração (`image_pipeline`: imgproxy/static, `search_engine`: postgres/meilisearch, `ui_theme`: light/dark/system, etc.) renderizadas como `<select>` no painel admin
+- Migração `0014_series_seed`: seed de séries e capítulos de desenvolvimento (inclui série VIP-only e capítulo rascunho para testar controle de acesso)
 
 ## 0.3.0 — 2026-11-24 · Frontend Público e Catálogo API
 ### Adicionado

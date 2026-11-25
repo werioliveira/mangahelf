@@ -122,9 +122,15 @@ func (s *SeriesService) Create(ctx context.Context, in CreateSeriesInput) (Serie
 	return st, nil
 }
 
-func (s *SeriesService) List(ctx context.Context) ([]Series, error) {
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, title, slug, synopsis, type, status, demography, original_language, release_year, access, publication_status, published_at, public_at, cover_storage_key, group_id, created_at, updated_at FROM series ORDER BY created_at DESC`)
+func (s *SeriesService) List(ctx context.Context, publicOnly bool) ([]Series, error) {
+	query := `SELECT id, title, slug, synopsis, type, status, demography, original_language, release_year, access, publication_status, published_at, public_at, cover_storage_key, group_id, created_at, updated_at FROM series`
+	args := []any{}
+	if publicOnly {
+		query += " WHERE access=$1 AND publication_status=$2"
+		args = append(args, "public", "published")
+	}
+	query += " ORDER BY created_at DESC"
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
