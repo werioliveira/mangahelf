@@ -122,7 +122,7 @@ func (h *AdminHandler) updateUser(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *AdminHandler) listChapters(w http.ResponseWriter, r *http.Request) {
-	list, err := h.chapterSvc.List(r.Context())
+	list, err := h.chapterSvc.List(r.Context(), "", false)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

@@ -94,7 +94,7 @@ func main() {
 	sm := scs.New()
 	sm.Cookie.Name = "ms_session"
 	sm.Cookie.Path = "/"
-	sm.Cookie.Secure = false
+	sm.Cookie.Secure = cfg.Env == "production"
 	sm.Cookie.HttpOnly = true
 	sm.Cookie.SameSite = http.SameSiteLaxMode
 	r.Use(sm.LoadAndSave)

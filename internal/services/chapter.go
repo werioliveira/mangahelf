@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -92,14 +93,22 @@ func (s *ChapterService) Create(ctx context.Context, in CreateChapterInput) (Cha
 	return ch, nil
 }
 
-func (s *ChapterService) List(ctx context.Context, seriesID ...string) ([]Chapter, error) {
-	query := "SELECT id, series_id, number, title, state, access, public_at, created_at, updated_at FROM chapters"
+func (s *ChapterService) List(ctx context.Context, seriesID string, publicOnly bool) ([]Chapter, error) {
+	query := `SELECT c.id, c.series_id, c.number, c.title, c.state, c.access, c.public_at, c.created_at, c.updated_at FROM chapters c`
 	args := []any{}
-	if len(seriesID) > 0 && seriesID[0] != "" {
-		query += " WHERE series_id=$1"
-		args = append(args, seriesID[0])
+	conds := []string{}
+	if seriesID != "" {
+		conds = append(conds, fmt.Sprintf("c.series_id=$%d", len(args)+1))
+		args = append(args, seriesID)
 	}
-	query += " ORDER BY created_at DESC"
+	if publicOnly {
+		conds = append(conds, fmt.Sprintf("c.state=$%d AND c.access=$%d", len(args)+1, len(args)+2))
+		args = append(args, "published", "public")
+	}
+	if len(conds) > 0 {
+		query += " WHERE " + strings.Join(conds, " AND ")
+	}
+	query += " ORDER BY c.created_at DESC"
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err

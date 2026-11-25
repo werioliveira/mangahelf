@@ -78,11 +78,17 @@ func (h *SearchHandler) search(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ordered := make([]searchSeriesResult, 0, len(result.IDs))
-	for rank, id := range result.IDs {
+	total := 0
+	for _, id := range result.IDs {
 		st, ok := byID[id]
 		if !ok {
 			continue
 		}
+		// Endpoint público: expõe apenas séries públicas e publicadas.
+		if st.Access != "public" || st.PublicationStatus != "published" {
+			continue
+		}
+		total++
 		ordered = append(ordered, searchSeriesResult{
 			ID:       st.ID,
 			Title:    st.Title,
@@ -90,7 +96,7 @@ func (h *SearchHandler) search(w http.ResponseWriter, r *http.Request) {
 			Synopsis: st.Synopsis,
 			Access:   st.Access,
 			GroupID:  groupIDPtr(st.GroupID),
-			Rank:     rank + 1,
+			Rank:     total,
 			Chapters: 0,
 		})
 	}
@@ -103,7 +109,7 @@ func (h *SearchHandler) search(w http.ResponseWriter, r *http.Request) {
 		"query":  q,
 		"limit":  limit,
 		"offset": offset,
-		"total":  result.Total,
+		"total":  total,
 		"results": ordered,
 	})
 }

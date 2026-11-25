@@ -84,10 +84,17 @@ func (s *AuthService) Login(ctx context.Context, email, password string, ipAddre
 	// account lock check removed (no locked_until column)
 
 	if status != "active" {
-		return nil, errors.New("usuario inativo")
+		s.recordLoginAttempt(ctx, email, ipAddress, userAgent, false, "usuario inativo ou nao verificado")
+		return nil, errors.New("email ou senha invalidos")
 	}
 
-	if passwordHash.Valid && !VerifyPassword(password, passwordHash.String) {
+	if !passwordHash.Valid {
+		// Conta apenas OIDC/social: nao possui senha local, nao autentica por login de senha.
+		s.recordLoginAttempt(ctx, email, ipAddress, userAgent, false, "conta sem senha local")
+		return nil, errors.New("email ou senha invalidos")
+	}
+
+	if !VerifyPassword(password, passwordHash.String) {
 		s.incrementFailedLogin(ctx, email)
 		s.recordLoginAttempt(ctx, email, ipAddress, userAgent, false, "senha invalida")
 		return nil, errors.New("email ou senha invalidos")
@@ -314,9 +321,13 @@ func (s *AuthService) CreateOIDCUser(ctx context.Context, email, name, provider,
 	return id, nil
 }
 
-// SaveSession salva a sessão do usuário (cookie httpOnly).
+// SaveSession salva a sessão do usuário (cookie httpOnly) e rotaciona o ID da sessão
+// para evitar fixação de sessão.
 func (s *AuthService) SaveSession(w http.ResponseWriter, r *http.Request, userID string) error {
 	s.sm.Put(r.Context(), "uid", userID)
+	if err := s.sm.RenewToken(r.Context()); err != nil {
+		return err
+	}
 	return nil
 }
 

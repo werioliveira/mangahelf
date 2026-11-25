@@ -1,5 +1,15 @@
 # Changelog — MangaShelf
 
+## Unreleased
+### Segurança
+- Login: recusa autenticação por senha quando `password_hash` é NULL (contas apenas OIDC/social); qualquer senha deixava entrar
+- Login: erro genérico "email ou senha invalidos" para contas inativas/não verificadas (evita enumeração de e-mails/status)
+- Login/Registro: rotação de ID de sessão (`sm.RenewToken`) após autenticar, mitigando fixação de sessão
+- Cookie `ms_session`: `Secure` derivado do ambiente (`APP_ENV=production`), não hardcoded em `false`
+- Endpoints públicos (`/series/by-slug/{slug}`, `/chapters?series_id=`, `/search`) expõem apenas séries/capítulos `access='public'` e `publication_status='published'`; diferenciam 404 de 500 em erros de banco
+- `GetUserByID` não popula mais `PasswordHash` no objeto devolvido (evita vazar hash argon2)
+- Migração `0011_search_vector`: coluna `search_vector` (tsvector gerado) + índice GIN em `series` para busca full-text
+
 ## 0.3.0 — 2026-11-24 · Frontend Público e Catálogo API
 ### Adicionado
 - Backend: rota GET /search registrada (SearchHandler) retornando séries completas com ranqueamento

@@ -434,3 +434,12 @@ COALESCE((SELECT jsonb_agg(jsonb_build_object('title',sat.title) ORDER BY sat.so
 COUNT(c.id)::int AS total_chapter_count,
 COUNT(c.id) FILTER (WHERE c.state='published')::int AS published_chapter_count
 FROM series s LEFT JOIN chapters c ON c.series_id=s.id GROUP BY s.id;
+
+-- Coluna de busca full-text (tsvector) e índice GIN (português)
+ALTER TABLE series
+  ADD COLUMN IF NOT EXISTS search_vector tsvector
+    GENERATED ALWAYS AS (
+      setweight(to_tsvector('portuguese', coalesce(title, '')), 'A') ||
+      setweight(to_tsvector('portuguese', coalesce(synopsis, '')), 'B')
+    ) STORED;
+CREATE INDEX IF NOT EXISTS idx_series_search_vector ON series USING GIN (search_vector);

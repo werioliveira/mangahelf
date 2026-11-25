@@ -82,6 +82,14 @@ func (h *CatalogHandler) getSeriesBySlug(w http.ResponseWriter, r *http.Request)
 	slug := chi.URLParam(r, "slug")
 	st, err := h.seriesSvc.GetBySlug(r.Context(), slug)
 	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			http.Error(w, "serie nao encontrada", http.StatusNotFound)
+			return
+		}
+		http.Error(w, "erro interno", http.StatusInternalServerError)
+		return
+	}
+	if st.Access != "public" || st.PublicationStatus != "published" {
 		http.Error(w, "serie nao encontrada", http.StatusNotFound)
 		return
 	}
@@ -115,7 +123,7 @@ func (h *CatalogHandler) deleteSeries(w http.ResponseWriter, r *http.Request) {
 // --- Chapters ---
 
 func (h *CatalogHandler) listChapters(w http.ResponseWriter, r *http.Request) {
-	list, err := h.chapterSvc.List(r.Context(), r.URL.Query().Get("series_id"))
+	list, err := h.chapterSvc.List(r.Context(), r.URL.Query().Get("series_id"), true)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
