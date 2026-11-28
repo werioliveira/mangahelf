@@ -20,6 +20,8 @@ type Storage interface {
 	Delete(ctx context.Context, key string) error
 	Presign(ctx context.Context, key string, op Op, ttl time.Duration) (string, error)
 	List(ctx context.Context, prefix string) ([]ObjectInfo, error)
+	Stat(ctx context.Context, key string) (ObjectInfo, error)
+	Head(ctx context.Context, key string) (ObjectInfo, error)
 }
 
 type ObjectInfo struct {
@@ -27,6 +29,32 @@ type ObjectInfo struct {
 	Size   int64
 	ETag   string
 	ModTime time.Time
+}
+
+// CompletedPart descreve uma parte enviada num multipart upload.
+type CompletedPart struct {
+	PartNumber int32
+	ETag       string
+}
+
+// MultipartStorage estende Storage com operações de transferência usadas pelo
+// pipeline de upload (multipart direto do navegador via URLs pré-assinadas,
+// cópia server-side e limpeza de prefixo). Implementado pelo adapter S3/SeaweedFS.
+type MultipartStorage interface {
+	Storage
+
+	// CreateMultipart inicia um upload multipart e devolve o upload ID.
+	CreateMultipart(ctx context.Context, key string) (uploadID string, err error)
+	// PresignPutPart assina a URL de envio de uma parte específica.
+	PresignPutPart(ctx context.Context, key, uploadID string, partNumber int32, ttl time.Duration) (string, error)
+	// CompleteMultipart finaliza o upload com as partes enviadas.
+	CompleteMultipart(ctx context.Context, key, uploadID string, parts []CompletedPart) error
+	// AbortMultipart cancela um upload multipart em andamento.
+	AbortMultipart(ctx context.Context, key, uploadID string) error
+	// Copy copia um objeto de srcKey para dstKey no próprio storage.
+	Copy(ctx context.Context, srcKey, dstKey string) error
+	// DeletePrefix apaga todos os objetos sob um prefixo (ex.: staging/).
+	DeletePrefix(ctx context.Context, prefix string) error
 }
 
 // SearchEngine abstrai busca (Postgres FTS ou Meilisearch).
@@ -100,8 +128,6 @@ type User struct {
 	CreatedAt     string
 	UpdatedAt     string
 	LastLoginAt   *string
-	FailedLoginAttempts int
-	LockedUntil   *string
 }
 
 // Authorizer resolve permissões atômicas (sempre implementação própria).

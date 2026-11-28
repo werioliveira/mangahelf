@@ -61,8 +61,8 @@ func (s *VipService) CreatePlan(ctx context.Context, in CreatePlanInput) (VipPla
 	}
 	var id string
 	err := s.db.QueryRowContext(ctx,
-		"INSERT INTO vip_plans (name, duration, perks) VALUES ($1, $2, $3) RETURNING id, name, duration, perks, created_at",
-		in.Name, in.Duration, in.Perks,
+		"INSERT INTO vip_plans (name, duration, duration_days, perks) VALUES ($1, $2::interval, $3, $4) RETURNING id, name, duration_days, perks, created_at",
+		in.Name, fmt.Sprintf("%d days", in.Duration), in.Duration, in.Perks,
 	).Scan(&id, &in.Name, &in.Duration, &in.Perks, new(string))
 	if err != nil {
 		return VipPlan{}, err
@@ -71,7 +71,7 @@ func (s *VipService) CreatePlan(ctx context.Context, in CreatePlanInput) (VipPla
 }
 
 func (s *VipService) ListPlans(ctx context.Context) ([]VipPlan, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT id, name, duration, perks, created_at FROM vip_plans ORDER BY created_at DESC")
+	rows, err := s.db.QueryContext(ctx, "SELECT id, name, duration_days, perks, created_at FROM vip_plans ORDER BY created_at DESC")
 	if err != nil {
 		return nil, err
 	}

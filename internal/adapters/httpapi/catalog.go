@@ -8,6 +8,8 @@ import (
 	"strconv"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/mangashelf/mangashelf/internal/authz"
 	"github.com/mangashelf/mangashelf/internal/services"
 )
 
@@ -20,23 +22,56 @@ func NewCatalogHandler(seriesSvc *services.SeriesService, chapterSvc *services.C
 	return &CatalogHandler{seriesSvc: seriesSvc, chapterSvc: chapterSvc}
 }
 
-func (h *CatalogHandler) RegisterRoutes(r chi.Router) {
-	r.Route("/series", func(r chi.Router) {
-		r.Get("/", h.listSeries)
-		r.Post("/", h.createSeries)
-		r.Get("/{id}", h.getSeries)
-	r.Get("/by-slug/{slug}", h.getSeriesBySlug)
-		r.Put("/{id}", h.updateSeries)
-		r.Delete("/{id}", h.deleteSeries)
-	})
-	r.Route("/chapters", func(r chi.Router) {
-		r.Get("/", h.listChapters)
-		r.Post("/", h.createChapter)
-		r.Get("/{id}", h.getChapter)
-		r.Put("/{id}", h.updateChapter)
-		r.Delete("/{id}", h.deleteChapter)
-		r.Get("/lookup", h.lookupChapter)
-	})
+func (h *CatalogHandler) RegisterRoutes(r *authz.Router) {
+	r.HandlePolicy(http.MethodGet, "/series", authz.Public(), h.listSeries)
+	r.HandlePolicy(http.MethodPost, "/series", authz.Require(authz.SeriesManage, authz.GlobalScopeFn()), h.createSeries)
+	r.HandlePolicy(http.MethodGet, "/series/{id}", authz.Public(), h.getSeries)
+	r.HandlePolicy(http.MethodGet, "/series/by-slug/{slug}", authz.Public(), h.getSeriesBySlug)
+	r.HandlePolicy(http.MethodPut, "/series/{id}", authz.Require(authz.SeriesEdit, h.scopeSeries()), h.updateSeries)
+	r.HandlePolicy(http.MethodDelete, "/series/{id}", authz.Require(authz.SeriesManage, h.scopeSeries()), h.deleteSeries)
+
+	r.HandlePolicy(http.MethodGet, "/chapters", authz.Public(), h.listChapters)
+	r.HandlePolicy(http.MethodPost, "/chapters", authz.Require(authz.ChapterManage, h.scopeSeries()), h.createChapter)
+	r.HandlePolicy(http.MethodGet, "/chapters/{id}", authz.Public(), h.getChapter)
+	r.HandlePolicy(http.MethodPut, "/chapters/{id}", authz.Require(authz.ChapterManage, h.scopeChapter()), h.updateChapter)
+	r.HandlePolicy(http.MethodDelete, "/chapters/{id}", authz.Require(authz.ChapterManage, h.scopeChapter()), h.deleteChapter)
+	r.HandlePolicy(http.MethodGet, "/chapters/lookup", authz.Public(), h.lookupChapter)
+}
+
+func (h *CatalogHandler) scopeSeries() authz.ScopeFn {
+	return func(r *http.Request) (authz.Scope, error) {
+		id := chi.URLParam(r, "id")
+		if id == "" {
+			return authz.Scope{}, errors.New("missing series id")
+		}
+		s, err := h.seriesSvc.Get(r.Context(), id)
+		if err != nil {
+			return authz.Scope{}, err
+		}
+		gid, err := uuid.Parse(s.GroupID)
+		if err != nil {
+			return authz.Scope{}, errors.New("invalid group id")
+		}
+		return authz.GroupScope(gid), nil
+	}
+}
+
+func (h *CatalogHandler) scopeChapter() authz.ScopeFn {
+	return func(r *http.Request) (authz.Scope, error) {
+		id := chi.URLParam(r, "id")
+		if id == "" {
+			return authz.Scope{}, errors.New("missing chapter id")
+		}
+		ch, err := h.chapterSvc.Get(r.Context(), id)
+		if err != nil {
+			return authz.Scope{}, err
+		}
+		gid, err := uuid.Parse(ch.GroupID)
+		if err != nil {
+			return authz.Scope{}, errors.New("invalid group id")
+		}
+		return authz.GroupScope(gid), nil
+	}
 }
 
 func decodeBody(r *http.Request, v any) error {
@@ -94,7 +129,7 @@ func (h *CatalogHandler) getSeriesBySlug(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "erro interno", http.StatusInternalServerError)
 		return
 	}
-	if st.Access != "public" || st.PublicationStatus != "published" {
+	if st.PublicationStatus != "published" {
 		http.Error(w, "serie nao encontrada", http.StatusNotFound)
 		return
 	}

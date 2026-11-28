@@ -4,28 +4,36 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"time"
+
+	"github.com/google/uuid"
+	"github.com/mangashelf/mangashelf/internal/authz"
 )
 
-// AccessResolver resolve acesso a capítulos (resolver único — seção 5.2 do roadmap).
-// Nunca checa "é VIP" diretamente; toda decisão passa por CanRead.
+// AccessResolver resolve acesso a capÃ­tulos (resolver Ãºnico â€” seÃ§Ã£o 5.2 do roadmap).
+// Usa authz.Resolver internamente para decisÃµes de permissÃ£o.
 type AccessResolver struct {
-	db *sql.DB
+	authz *authz.Resolver
+	db    *sql.DB
 }
 
 func NewAccessResolver(db *sql.DB) *AccessResolver {
 	return &AccessResolver{db: db}
 }
 
-// chapterInfo carrega as informações de acesso de um capítulo (incluindo a série).
+func (r *AccessResolver) WithAuthz(authz *authz.Resolver) *AccessResolver {
+	r.authz = authz
+	return r
+}
+
+// chapterInfo carrega as informaÃ§Ãµes de acesso de um capÃ­tulo (incluindo a sÃ©rie).
 type chapterInfo struct {
-	ID          string
-	SeriesID    string
+	ID           string
+	SeriesID     string
 	SeriesAccess string // 'public' | 'vip_only'
-	Access      string // 'public' | 'early' | 'vip_only'
-	PublicAt    *time.Time
-	GroupID     string
+	Access       string // 'public' | 'early' | 'vip_only'
+	PublicAt     *time.Time
+	GroupID      string
 }
 
 func (r *AccessResolver) loadChapter(ctx context.Context, chapterID string) (*chapterInfo, error) {
@@ -58,79 +66,44 @@ func (r *AccessResolver) loadChapter(ctx context.Context, chapterID string) (*ch
 	return &c, nil
 }
 
-// HasActiveVIP verifica se o usuário tem uma assinatura VIP ativa (expires_at > now).
-func (r *AccessResolver) HasActiveVIP(ctx context.Context, userID string) (bool, error) {
-	var exists bool
-	err := r.db.QueryRowContext(ctx,
-		`SELECT EXISTS(SELECT 1 FROM vip_memberships
-		 WHERE user_id=$1 AND expires_at > now())`,
-		userID,
-	).Scan(&exists)
-	if err != nil {
-		return false, err
-	}
-	return exists, nil
+func (r *AccessResolver) ChapterInfo(ctx context.Context, chapterID string) (*chapterInfo, error) {
+	return r.loadChapter(ctx, chapterID)
 }
 
-// isStaffOrEditor verifica se o usuário tem permissão de editar ou moderar o grupo
-// (qualquer permissão de capítulo ou mídia no escopo do grupo).
-func (r *AccessResolver) isStaffOrEditor(ctx context.Context, userID string, groupID string) (bool, error) {
-	// Verifica se o usuário tem alguma permissão atômica de edição/moderação no grupo
-	// (chapter.publish, chapter.set_access, media.manage, report.handle, etc.)
-	var exists bool
-	err := r.db.QueryRowContext(ctx,
-		`SELECT EXISTS(
-		 SELECT 1 FROM group_members gm
-		 JOIN roles r ON r.id = gm.role_id
-		 JOIN role_permissions rp ON rp.role_id = gm.role_id
-		 WHERE gm.user_id = $1
-		   AND gm.group_id = $2
-		   AND gm.status = 'active'
-		   AND r.status = 'active'
-		   AND rp.permission_key IN ('chapter.publish','chapter.set_access','media.manage','report.handle')
-		)`,
-		userID, groupID,
-	).Scan(&exists)
-	if err != nil {
-		return false, err
-	}
-	if exists {
-		return true, nil
-	}
-	// Também checa user_roles globais (escopo vazio = global)
-	err = r.db.QueryRowContext(ctx,
-		`SELECT EXISTS(
-		 SELECT 1 FROM user_roles ur
-		 JOIN roles r ON r.id = ur.role_id
-		 JOIN role_permissions rp ON rp.role_id = ur.role_id
-		 WHERE ur.user_id = $1
-		   AND r.status = 'active'
-		   AND rp.permission_key IN ('chapter.publish','chapter.set_access','media.manage','report.handle')
-		)`,
-		userID,
-	).Scan(&exists)
-	if err != nil {
-		return false, err
-	}
-	return exists, nil
-}
-
-// CanRead retorna true se o usuário pode ler o capítulo.
-// É o resolver único usado pela API, pelo leitor, pela busca e pelos feeds.
+// CanRead retorna true se o usuÃ¡rio pode ler o capÃ­tulo.
+// Usa authz.Can para decisÃµes de permissÃ£o.
 func (r *AccessResolver) CanRead(ctx context.Context, userID string, chapterID string) (bool, error) {
 	ch, err := r.loadChapter(ctx, chapterID)
 	if err != nil {
 		return false, err
 	}
 
-	// Equipe/editor vê sem ser VIP
-	if ch.GroupID != "" {
-		ok, err := r.isStaffOrEditor(ctx, userID, ch.GroupID)
+	if r.authz != nil && userID != "" {
+		uid, err := uuid.Parse(userID)
 		if err != nil {
 			return false, err
 		}
-		if ok {
+
+		scope := authz.GlobalScope()
+		if ch.GroupID != "" {
+			if gid, err := uuid.Parse(ch.GroupID); err == nil {
+				scope = authz.GroupScope(gid)
+			}
+		}
+
+		subj := authz.Subject{UserID: uid, Active: true}
+		if r.authz.Can(ctx, subj, authz.ContentReadVIP, scope) {
 			return true, nil
+		}
+
+		perms := []authz.Perm{
+			authz.ChapterPublish, authz.ChapterSetAccess,
+			authz.MediaManage, authz.ReportHandle,
+		}
+		for _, p := range perms {
+			if r.authz.Can(ctx, subj, p, scope) {
+				return true, nil
+			}
 		}
 	}
 
@@ -138,44 +111,15 @@ func (r *AccessResolver) CanRead(ctx context.Context, userID string, chapterID s
 	case "public":
 		return true, nil
 	case "early":
-		// VIP não espera
-		if userID != "" {
-			ok, err := r.HasActiveVIP(ctx, userID)
-			if err != nil {
-				return false, err
-			}
-			if ok {
-				return true, nil
-			}
-		}
-		// Demais só a partir de public_at
 		if ch.PublicAt != nil && !time.Now().Before(*ch.PublicAt) {
+			// Promote to public automatically
+			r.db.ExecContext(ctx, "UPDATE chapters SET access='public' WHERE id=$1 AND access='early'", ch.ID)
 			return true, nil
 		}
 		return false, nil
 	case "vip_only":
-		// Se a série é vip_only, todos os capítulos herdam a regra
 		if ch.SeriesAccess == "vip_only" {
-			if userID != "" {
-				ok, err := r.HasActiveVIP(ctx, userID)
-				if err != nil {
-					return false, err
-				}
-				if ok {
-					return true, nil
-				}
-			}
 			return false, nil
-		}
-		// Capítulo vip_only com public_at opcional
-		if userID != "" {
-			ok, err := r.HasActiveVIP(ctx, userID)
-			if err != nil {
-				return false, err
-			}
-			if ok {
-				return true, nil
-			}
 		}
 		if ch.PublicAt != nil && !time.Now().Before(*ch.PublicAt) {
 			return true, nil
@@ -186,7 +130,6 @@ func (r *AccessResolver) CanRead(ctx context.Context, userID string, chapterID s
 	}
 }
 
-// CanReadChapter é um atalho que recebe o ID do capítulo e retorna o chapterInfo + decisão.
 func (r *AccessResolver) CanReadChapter(ctx context.Context, userID string, chapterID string) (*chapterInfo, bool, error) {
 	can, err := r.CanRead(ctx, userID, chapterID)
 	if err != nil {
@@ -198,5 +141,3 @@ func (r *AccessResolver) CanReadChapter(ctx context.Context, userID string, chap
 	}
 	return ch, can, nil
 }
-
-var _ = fmt.Sprintf

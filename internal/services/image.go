@@ -82,6 +82,11 @@ func (b *ImageURLBuilder) Build(ctx context.Context, page ports.Page, variant st
 	case "static":
 		return b.buildStatic(page, variant, w)
 	case "imgproxy":
+		// Se nao ha S3 public base URL, o imgproxy nao pode buscar do S3
+		// sem credenciais. Usar a API como proxy de imagens.
+		if b.cfg.S3PublicBaseURL == "" {
+			return b.buildStatic(page, variant, w)
+		}
 		return b.buildImgproxy(page, variant, w)
 	default:
 		return "", fmt.Errorf("pipeline de imagem invalido: %s", b.cfg.ImagePipeline)
@@ -91,8 +96,12 @@ func (b *ImageURLBuilder) Build(ctx context.Context, page ports.Page, variant st
 func (b *ImageURLBuilder) buildStatic(page ports.Page, variant string, width int) (string, error) {
 	base := b.cfg.S3PublicBaseURL
 	if base == "" {
-		// storage local: URL relativa servida pela API
-		return fmt.Sprintf("/api/pages/%s?variant=%s", page.StorageKey, variant), nil
+		// Sem CDN/S3 público: servir via proxy da API backend (evita rewrite do Next.js)
+		base = b.cfg.APIPublicBaseURL
+		if base == "" {
+			base = "http://localhost:8080"
+		}
+		return fmt.Sprintf("%s/api/pages?key=%s&variant=%s", base, url.QueryEscape(page.StorageKey), variant), nil
 	}
 	// S3/CDN: chave pré-renderizada no upload (modo static gera variantes)
 	key := page.StorageKey
@@ -112,10 +121,11 @@ func (b *ImageURLBuilder) buildImgproxy(page ports.Page, variant string, width i
 		return "", fmt.Errorf("IMGPROXY_BASE_URL nao definida")
 	}
 
-	// imgproxy path: /<width>x<height>/<storage_key>?... com assinatura HMAC
-	// path = /<size>/<key> ; signature = HMAC-SHA256(key/salt, path+expires)
+	// imgproxy path: /<width>x0/insecure/plain/s3://<bucket>/<storage_key> com assinatura HMAC
+	// path = /240x0/insecure/plain/s3://bucket/key ; signature = HMAC-SHA256(key/salt, path+expires)
 	size := fmt.Sprintf("%dx0", width) // 0 = altura automática (proporção mantida)
-	path := fmt.Sprintf("/%s/%s", size, page.StorageKey)
+	source := fmt.Sprintf("s3://%s/%s", b.cfg.S3Bucket, page.StorageKey)
+	path := fmt.Sprintf("/%s/insecure/plain/%s", size, source)
 
 	expires := strconv.FormatInt(time.Now().Add(15*time.Minute).Unix(), 10)
 	msg := path + expires

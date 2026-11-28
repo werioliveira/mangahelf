@@ -1,29 +1,45 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
+	"github.com/alexedwards/scs/v2"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
-	"github.com/alexedwards/scs/v2"
+	"github.com/google/uuid"
+	pgxpool "github.com/jackc/pgx/v5/pgxpool"
 	_ "github.com/lib/pq"
+	"github.com/mangashelf/mangashelf/internal/adapters/cache/memory"
 	"github.com/mangashelf/mangashelf/internal/adapters/httpapi"
 	"github.com/mangashelf/mangashelf/internal/adapters/search/meilisearch"
 	"github.com/mangashelf/mangashelf/internal/adapters/search/postgres"
 	"github.com/mangashelf/mangashelf/internal/adapters/storage/local"
 	"github.com/mangashelf/mangashelf/internal/adapters/storage/s3"
 	"github.com/mangashelf/mangashelf/internal/auth"
+	"github.com/mangashelf/mangashelf/internal/audit"
 	"github.com/mangashelf/mangashelf/internal/config"
+	"github.com/mangashelf/mangashelf/internal/queue"
 	"github.com/mangashelf/mangashelf/internal/services"
 	"github.com/mangashelf/mangashelf/internal/services/oidc"
+	"github.com/mangashelf/mangashelf/internal/authz"
 	"github.com/mangashelf/mangashelf/internal/ports"
 )
 
@@ -34,7 +50,10 @@ func main() {
 		os.Exit(1)
 	}
 
+	ctx := context.Background()
+
 	var db *sql.DB
+	var pool *pgxpool.Pool
 	if cfg.DatabaseURL != "" {
 		var openErr error
 		db, openErr = sql.Open("postgres", cfg.DatabaseURL)
@@ -43,14 +62,129 @@ func main() {
 			os.Exit(1)
 		}
 		defer db.Close()
-		if err := db.Ping(); err != nil {
+		if err := db.PingContext(ctx); err != nil {
 			slog.Error("falha ao pingar banco", "err", err)
 			os.Exit(1)
 		}
 		slog.Info("banco conectado")
+
+		pool, openErr = pgxpool.New(ctx, cfg.DatabaseURL)
+		if openErr != nil {
+			slog.Error("falha ao conectar pgxpool", "err", openErr)
+			os.Exit(1)
+		}
+		defer pool.Close()
+
+		if cfg.AutoMigrate {
+			if err := runMigrations(ctx, pool); err != nil {
+				slog.Error("falha ao executar migrations", "err", err)
+				os.Exit(1)
+			}
+			slog.Info("migrations aplicadas")
+		}
+
+		if err := authz.SyncCatalog(ctx, pool); err != nil {
+			slog.Error("falha ao sincronizar catalogo de permissoes", "err", err)
+			os.Exit(1)
+		}
+		slog.Info("catalogo de permissoes sincronizado")
 	}
 
-	var storage ports.Storage
+	authCfg := auth.DefaultConfig()
+	authCfg.SessionAbsoluteTTL = cfg.SessionAbsoluteTTL
+	authCfg.SessionIdleTTL = cfg.SessionIdleTTL
+	authCfg.CookieSecure = cfg.CookieSecureBool()
+	authCfg.MaxSessionsPerUser = cfg.MaxSessionsPerUser
+	authCfg.AllowedOrigins = buildAllowedOrigins(cfg)
+	authCfg.TrustedProxies = parsePrefixes(cfg.TrustedProxies)
+	authCfg.ClientIPHeader = cfg.ClientIPHeader
+	authCfg.EncryptionKeys = loadEncryptionKeys()
+	authCfg.CSRFTokenLen = 32
+	authCfg.SessionTokenLen = 32
+	authCfg.HMACKey = loadHMACKey()
+
+	// RPID / RPOrigins para WebAuthn (passkeys), derivados de PUBLIC_URL (ADR-01).
+	// O RPID eh o host sem porta; as origens sao a URL publica mais EXTRA_ORIGINS.
+	pubURL, _ := url.Parse(cfg.PUBLICURL)
+	authCfg.RPID = pubURL.Hostname()
+	authCfg.RPOrigins = []string{pubURL.Scheme + "://" + pubURL.Host}
+	for _, o := range splitEnv(os.Getenv("EXTRA_ORIGINS"), "") {
+		authCfg.RPOrigins = append(authCfg.RPOrigins, o)
+	}
+
+	// ADR-10: setup de primeiro owner no boot
+	if pool != nil {
+		var userCount int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM users`).Scan(&userCount); err != nil {
+			slog.Error("falha ao verificar usuarios existentes", "err", err)
+			os.Exit(1)
+		}
+		if userCount == 0 {
+			if cfg.BootstrapOwnerEmail != "" && cfg.BootstrapOwnerPassword != "" {
+				passwordHash, err := services.HashPassword(cfg.BootstrapOwnerPassword)
+				if err != nil {
+					slog.Error("falha ao gerar hash da senha do owner bootstrap", "err", err)
+					os.Exit(1)
+				}
+				var groupID uuid.UUID
+				if err := pool.QueryRow(ctx,
+					`INSERT INTO groups (name, slug) VALUES ($1, $2) RETURNING id`,
+					"Padrao", "padrao",
+				).Scan(&groupID); err != nil {
+					slog.Error("falha ao criar grupo padrao", "err", err)
+					os.Exit(1)
+				}
+				var userID uuid.UUID
+				if err := pool.QueryRow(ctx,
+					`INSERT INTO users (email, username, name, password_hash, status, email_verified_at)
+					 VALUES ($1, $2, $3, $4, 'active', now()) RETURNING id`,
+					cfg.BootstrapOwnerEmail, cfg.BootstrapOwnerEmail, cfg.BootstrapOwnerEmail, passwordHash,
+				).Scan(&userID); err != nil {
+					slog.Error("falha ao criar owner bootstrap", "err", err)
+					os.Exit(1)
+				}
+				var adminRoleID uuid.UUID
+				if err := pool.QueryRow(ctx, "SELECT id FROM roles WHERE name = 'admin'").Scan(&adminRoleID); err == nil {
+					pool.Exec(ctx,
+						`INSERT INTO group_members (group_id, user_id, role_id) VALUES ($1, $2, $3)`,
+						groupID, userID, adminRoleID,
+					)
+					pool.Exec(ctx,
+						`INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+						userID, adminRoleID,
+					)
+				}
+				slog.Warn("owner criado via BOOTSTRAP_OWNER_*; remova estas variaveis de ambiente apos o primeiro boot",
+					"email", cfg.BootstrapOwnerEmail)
+			} else {
+				token := make([]byte, 32)
+				if _, err := rand.Read(token); err != nil {
+					slog.Error("falha ao gerar token de setup", "err", err)
+					os.Exit(1)
+				}
+				tokenHex := hex.EncodeToString(token)
+				tokenHash := sha256.Sum256(token)
+				expiresAt := time.Now().UTC().Add(cfg.SetupTokenTTL)
+				if _, err := pool.Exec(ctx,
+					`INSERT INTO setup_tokens (token_hash, expires_at) VALUES ($1, $2)`,
+					tokenHash[:], expiresAt,
+				); err != nil {
+					slog.Error("falha ao gravar token de setup", "err", err)
+					os.Exit(1)
+				}
+				u, _ := url.Parse(cfg.PUBLICURL)
+				setupURL := u.Scheme + "://" + u.Host + "/setup"
+				slog.Warn("PRIMEIRO ACESSO: nenhum owner encontrado",
+					"setup_url", setupURL,
+					"setup_token", tokenHex,
+					"expires_at", expiresAt,
+					"msg", "acesse a URL acima e use o token para criar o primeiro owner",
+				)
+			}
+		}
+	}
+
+	var storage ports.MultipartStorage
 	switch cfg.StorageDriver {
 	case "s3":
 		st, err := s3.New(s3.S3Config{
@@ -78,82 +212,96 @@ func main() {
 	r.Use(middleware.Recoverer)
 	r.Use(middleware.Logger)
 	r.Use(middleware.Timeout(60 * time.Second))
-	r.Use(func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Access-Control-Allow-Origin", "http://localhost:3000")
-			w.Header().Set("Access-Control-Allow-Credentials", "true")
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-CSRF-Token")
-			if r.Method == "OPTIONS" {
-				w.WriteHeader(http.StatusOK)
+	r.Use(corsMiddleware(cfg))
+	r.Use(securityHeadersMiddleware(cfg))
+	r.Use(uploadPipelineMiddleware(cfg.UploadPipelineEnabled))
+	r.Use(setupRequiredMiddleware(pool))
+
+	sm := auth.NewSessionManager(pool, authCfg)
+	r.Use(sm.LoadAndSave)
+
+	authMiddleware := auth.NewMiddleware(sm, authCfg, auth.NewQueries(pool))
+	r.Use(authMiddleware.Authenticate)
+	r.Use(auth.CSRFMiddleware(authCfg, sm))
+	r.Use(rateLimitMiddleware(authCfg, sm))
+
+	requireMFA := cfg.Env != "development"
+	authzResolver := authz.NewResolverWithMFA(pool, requireMFA)
+	authzRouter := authz.NewRouter(authzResolver, authCfg.MFAWindow)
+
+	authzRouter.HandlePolicy(http.MethodGet, "/healthz", authz.Public(), func(w http.ResponseWriter, r *http.Request) {
+		if pool != nil {
+			if err := pool.Ping(r.Context()); err != nil {
+				http.Error(w, "banco indisponivel", http.StatusServiceUnavailable)
 				return
 			}
-			next.ServeHTTP(w, r)
-		})
-	})
-
-	sm := scs.New()
-	sm.Cookie.Name = "ms_session"
-	sm.Cookie.Path = "/"
-	sm.Cookie.Secure = cfg.Env == "production"
-	sm.Cookie.HttpOnly = true
-	sm.Cookie.SameSite = http.SameSiteLaxMode
-	sm.Lifetime = 24 * time.Hour
-	sm.IdleTimeout = 4 * time.Hour
-	r.Use(sm.LoadAndSave)
-	r.Use(auth.CSRFMiddleware(sm))
-
-	r.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		}
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
 	})
 
-	if db != nil {
+	if pool != nil {
 		authSvc := services.NewAuthService(db, sm)
 		authHandler := httpapi.NewAuthHandler(authSvc)
-		authHandler.RegisterRoutes(r)
+		authHandler.RegisterRoutes(authzRouter)
 		slog.Info("rotas de auth registradas")
 
-		seriesSvc := services.NewSeriesService(db)
-		chapterSvc := services.NewChapterService(db)
+		cache := memory.New()
+		seriesSvc := services.NewSeriesService(db, cache, storage)
+		chapterSvc := services.NewChapterService(db, cache, storage)
 		catalogHandler := httpapi.NewCatalogHandler(seriesSvc, chapterSvc)
-		catalogHandler.RegisterRoutes(r)
+		catalogHandler.RegisterRoutes(authzRouter)
 		slog.Info("rotas de catalogo registradas")
 
 		mediaSvc := services.NewMediaService(db, storage, cfg, authSvc)
 		mediaHandler := httpapi.NewMediaHandler(mediaSvc, authSvc)
-		mediaHandler.RegisterRoutes(r)
+		mediaHandler.RegisterRoutes(authzRouter)
 		slog.Info("rotas de upload registradas")
 
-		pageSvc := services.NewPageService(db)
-		imageSvc := services.NewImageURLBuilder(cfg)
-		accessSvc := services.NewAccessResolver(db)
-		readerHandler := httpapi.NewReaderHandler(pageSvc, imageSvc, authSvc, accessSvc)
-		readerHandler.RegisterRoutes(r)
+	pageSvc := services.NewPageService(db)
+	imageSvc := services.NewImageURLBuilder(cfg)
+	accessSvc := services.NewAccessResolver(db).WithAuthz(authzResolver)
+	readerHandler := httpapi.NewReaderHandler(pageSvc, imageSvc, authSvc, accessSvc, storage)
+		readerHandler.RegisterRoutes(authzRouter)
 		slog.Info("rotas de leitor registradas")
 
 		vipSvc := services.NewVipService(db)
 		vipHandler := httpapi.NewVipHandler(vipSvc, authSvc)
-		vipHandler.RegisterRoutes(r)
+		vipHandler.RegisterRoutes(authzRouter)
 		slog.Info("rotas de vip registradas")
 
 		settingsSvc := services.NewSettingService(db)
 		settingsHandler := httpapi.NewSettingsHandler(settingsSvc, authSvc)
-		settingsHandler.RegisterRoutes(r)
+		settingsHandler.RegisterRoutes(authzRouter)
 		slog.Info("rotas de configuracoes registradas")
 
 		adminSvc := services.NewAdminService(db)
 		adminHandler := httpapi.NewAdminHandler(adminSvc, authSvc, chapterSvc, seriesSvc)
-		adminHandler.RegisterRoutes(r)
+		adminHandler.RegisterRoutes(authzRouter)
 		slog.Info("rotas de admin registradas")
 
-		// OIDC / OAuth2
-		authService := services.NewAuthService(db, sm)
-		oidcSvc := oidc.NewAuthService(db, authService)
-		oidcHandler := httpapi.NewOIDCHandler(oidcSvc, authService)
-		oidcHandler.RegisterRoutes(r)
+		publishHandler := httpapi.NewPublishHandler(chapterSvc, db)
+		publishHandler.RegisterRoutes(authzRouter)
+		slog.Info("rotas de publicacao registradas")
 
-		// Registrar provedores OAuth/OIDC se configurados
+		uploadSvc := services.NewUploadService(db, storage)
+		if cfg.EnableWorker && cfg.UploadPipelineEnabled {
+			redisAddr := getRedisAddr(cfg)
+			asynqEnqueuer := queue.NewClient(redisAddr)
+			uploadSvc.SetEnqueuer(asynqEnqueuer)
+			slog.Info("Asynq enqueuer configurado", "redis", redisAddr)
+		} else if !cfg.UploadPipelineEnabled {
+			slog.Warn("UPLOAD_PIPELINE_ENABLED=false: novo fluxo de upload desligado; enqueuer mantido em noop (nenhum job novo sera enfileirado)")
+		}
+		uploadHandler := httpapi.NewUploadHandler(uploadSvc, authSvc, storage, db, nil)
+		uploadHandler.RegisterRoutes(authzRouter)
+		slog.Info("rotas de upload registradas")
+
+		// OIDC / OAuth2
+		oidcSvc := oidc.NewAuthService(db, authSvc)
+		oidcHandler := httpapi.NewOIDCHandler(oidcSvc, authSvc)
+		oidcHandler.RegisterRoutes(authzRouter)
+
 		if cfg.OIDCGoogleClientID != "" && cfg.OIDCGoogleClientSecret != "" {
 			googleProvider := oidc.GoogleConfig(cfg.OIDCGoogleClientID, cfg.OIDCGoogleClientSecret)
 			oidc.RegisterProvider("google", googleProvider)
@@ -165,6 +313,18 @@ func main() {
 			slog.Info("provedor OIDC GitHub registrado")
 		}
 		slog.Info("rotas de OIDC registradas")
+
+		auditSvc := audit.NewService(pool)
+
+		// Passkeys (WebAuthn) — servico compartilha o gerente de sessoes com o restante da API.
+		passkeySvc, err := auth.NewService(authCfg, pool, auth.NewMemoryLimiter(), auditSvc, sm)
+		if err != nil {
+			slog.Error("falha ao inicializar servico de passkeys", "err", err)
+			os.Exit(1)
+		}
+		passkeyHandler := httpapi.NewPasskeyHandler(passkeySvc, sm)
+		passkeyHandler.RegisterRoutes(authzRouter)
+		slog.Info("rotas de passkey registradas")
 
 		// Busca: escolher engine baseado na config
 		var searchEngine ports.SearchEngine = postgres.New(db)
@@ -188,11 +348,13 @@ func main() {
 
 		searchSvc := services.NewSearchService(db, searchEngine)
 		searchHandler := httpapi.NewSearchHandler(searchSvc, seriesSvc)
-		searchHandler.RegisterRoutes(r)
+		searchHandler.RegisterRoutes(authzRouter)
 		slog.Info("rotas de busca registradas")
 	} else {
 		slog.Warn("DATABASE_URL nao definida; rotas de auth e catalogo indisponiveis")
 	}
+
+	r.Mount("/", authzRouter)
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
@@ -220,4 +382,419 @@ func main() {
 		slog.Error("desligamento falhou", "err", err)
 	}
 	slog.Info("api desligado")
+}
+
+func buildAllowedOrigins(cfg *config.Config) map[string]struct{} {
+	origins := map[string]struct{}{}
+	u, err := url.Parse(cfg.PUBLICURL)
+	if err == nil {
+		origins[u.Scheme+"://"+u.Host] = struct{}{}
+	}
+	origins["http://localhost:3000"] = struct{}{}
+	for _, o := range splitEnv(os.Getenv("EXTRA_ORIGINS"), "") {
+		origins[o] = struct{}{}
+	}
+	return origins
+}
+
+func splitEnv(v, def string) []string {
+	if v == "" {
+		v = def
+	}
+	if v == "" {
+		return nil
+	}
+	parts := strings.Split(v, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func parsePrefixes(cidrs []string) []netip.Prefix {
+	var prefixes []netip.Prefix
+	for _, c := range cidrs {
+		if p, err := netip.ParsePrefix(c); err == nil {
+			prefixes = append(prefixes, p)
+		}
+	}
+	return prefixes
+}
+
+func loadEncryptionKeys() []auth.EncryptionKey {
+	raw := os.Getenv("AUTH_ENCRYPTION_KEYS")
+	if raw == "" {
+		if secrets := loadSecretsFromFile(cfgDataDir()); secrets["AUTH_ENCRYPTION_KEYS"] != "" {
+			raw = secrets["AUTH_ENCRYPTION_KEYS"]
+		}
+	}
+	if raw == "" {
+		key := make([]byte, 32)
+		if _, err := rand.Read(key); err == nil {
+			writeSecret(cfgDataDir(), "AUTH_ENCRYPTION_KEYS", base64.StdEncoding.EncodeToString(key))
+			return []auth.EncryptionKey{{ID: 1, Key: key}}
+		}
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	keys := make([]auth.EncryptionKey, 0, len(parts))
+	for i, p := range parts {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		key, err := base64.StdEncoding.DecodeString(p)
+		if err != nil || len(key) != 32 {
+			continue
+		}
+		keys = append(keys, auth.EncryptionKey{ID: int16(i + 1), Key: key})
+	}
+	return keys
+}
+
+func loadHMACKey() []byte {
+	raw := os.Getenv("AUTH_HMAC_KEY")
+	if raw == "" {
+		if secrets := loadSecretsFromFile(cfgDataDir()); secrets["AUTH_HMAC_KEY"] != "" {
+			raw = secrets["AUTH_HMAC_KEY"]
+		}
+	}
+	if raw == "" {
+		key := make([]byte, 32)
+		rand.Read(key)
+		writeSecret(cfgDataDir(), "AUTH_HMAC_KEY", hex.EncodeToString(key))
+		return key
+	}
+	key, err := hex.DecodeString(raw)
+	if err != nil || len(key) != 32 {
+		key = make([]byte, 32)
+		rand.Read(key)
+		writeSecret(cfgDataDir(), "AUTH_HMAC_KEY", hex.EncodeToString(key))
+	}
+	return key
+}
+
+func loadSecretsFromFile(dataDir string) map[string]string {
+	if dataDir == "" {
+		dataDir = "./data"
+	}
+	path := dataDir + "/secrets.json"
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var secrets map[string]string
+	if err := json.Unmarshal(data, &secrets); err != nil {
+		return nil
+	}
+	return secrets
+}
+
+func writeSecret(dataDir, key, value string) {
+	if dataDir == "" {
+		dataDir = "./data"
+	}
+	if err := os.MkdirAll(dataDir, 0755); err != nil {
+		slog.Warn("falha ao criar diretorio de segredos", "dir", dataDir, "err", err)
+		return
+	}
+	path := dataDir + "/secrets.json"
+	var secrets map[string]string
+	if data, err := os.ReadFile(path); err == nil {
+		_ = json.Unmarshal(data, &secrets)
+	}
+	if secrets == nil {
+		secrets = make(map[string]string)
+	}
+	secrets[key] = value
+	data, _ := json.MarshalIndent(secrets, "", "  ")
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		slog.Warn("falha ao gravar segredo", "key", key, "err", err)
+	} else {
+		slog.Info("segredo gravado", "key", key, "path", path)
+	}
+}
+
+func cfgDataDir() string {
+	return os.Getenv("DATA_DIR")
+}
+
+func corsMiddleware(cfg *config.Config) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Access-Control-Allow-Credentials", "true")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-CSRF-Token, X-MS-Admin")
+			w.Header().Set("Access-Control-Expose-Headers", "X-CSRF-Token")
+
+			origin := r.Header.Get("Origin")
+			if origin != "" {
+				if _, ok := buildAllowedOrigins(cfg)[origin]; ok {
+					w.Header().Set("Access-Control-Allow-Origin", origin)
+				}
+			}
+
+			if r.Method == http.MethodOptions {
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+func setupRequiredMiddleware(pool *pgxpool.Pool) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			path := r.URL.Path
+
+			if path == "/healthz" {
+				next.ServeHTTP(w, r)
+				return
+			}
+
+			var count int
+			err := pool.QueryRow(r.Context(), `SELECT count(*) FROM users`).Scan(&count)
+			if err != nil {
+				http.Error(w, "erro interno", http.StatusInternalServerError)
+				return
+			}
+
+			if path == "/setup" || path == "/setup/status" {
+				if count > 0 {
+					http.Error(w, "setup nao disponivel", http.StatusNotFound)
+					return
+				}
+				next.ServeHTTP(w, r)
+				return
+			}
+
+			if count == 0 {
+				if strings.HasPrefix(path, "/api/") {
+					http.Error(w, "setup necessario", http.StatusForbidden)
+				} else {
+					http.Redirect(w, r, "/setup", http.StatusFound)
+				}
+				return
+			}
+
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+func securityHeadersMiddleware(cfg *config.Config) func(http.Handler) http.Handler {
+	secure := cfg.CookieSecureBool()
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			w.Header().Set("Referrer-Policy", "no-referrer")
+			w.Header().Set("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
+			w.Header().Set("Cross-Origin-Opener-Policy", "same-origin")
+			w.Header().Set("X-Frame-Options", "DENY")
+			if secure {
+				w.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// uploadPipelineMiddleware e a trava de reversao da Etapa 10.
+// Quando o novo fluxo esta desligado (UPLOAD_PIPELINE_ENABLED=false), bloqueia
+// as rotas de escrita de /admin/batches com 503 claro, sem tocar em dados ja
+// persistidos. Leituras (GET/HEAD/OPTIONS) continuam disponiveis.
+func uploadPipelineMiddleware(enabled bool) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !enabled && strings.HasPrefix(r.URL.Path, "/admin/batches") {
+				switch r.Method {
+				case http.MethodGet, http.MethodHead, http.MethodOptions:
+					next.ServeHTTP(w, r)
+					return
+				}
+				w.Header().Set("Retry-After", "300")
+				http.Error(w, "pipeline de upload desativado (UPLOAD_PIPELINE_ENABLED=false); nenhum job novo e aceito", http.StatusServiceUnavailable)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+func rateLimitMiddleware(authCfg auth.Config, sm *scs.SessionManager) func(http.Handler) http.Handler {
+	limiter := auth.NewMemoryLimiter()
+	hmacKey := authCfg.HMACKey
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			path := r.URL.Path
+			if !strings.HasPrefix(path, "/auth/") {
+				next.ServeHTTP(w, r)
+				return
+			}
+			ip := auth.ClientIP(r, authCfg.TrustedProxies, authCfg.ClientIPHeader)
+
+			switch {
+			case path == "/auth/login" && r.Method == http.MethodPost:
+				email := extractEmailFromBody(r)
+				emailHash := ""
+				if email != "" && len(hmacKey) > 0 {
+					h := sha256.New()
+					h.Write(hmacKey)
+					h.Write([]byte(email))
+					emailHash = hex.EncodeToString(h.Sum(nil))
+				}
+				keys := auth.LoginKeys(ip, emailHash)
+				if d, _ := limiter.AllowAll(r.Context(), keys); !d.Allowed {
+					w.Header().Set("Retry-After", d.RetryAfter.String())
+					http.Error(w, "rate limited", http.StatusTooManyRequests)
+					return
+				}
+			case path == "/auth/register" && r.Method == http.MethodPost:
+				keys := auth.RegisterKeys(ip)
+				if d, _ := limiter.AllowAll(r.Context(), keys); !d.Allowed {
+					w.Header().Set("Retry-After", d.RetryAfter.String())
+					http.Error(w, "rate limited", http.StatusTooManyRequests)
+					return
+				}
+			case path == "/auth/password/forgot" && r.Method == http.MethodPost:
+				email := extractEmailFromBody(r)
+				emailHash := ""
+				if email != "" && len(hmacKey) > 0 {
+					h := sha256.New()
+					h.Write(hmacKey)
+					h.Write([]byte(email))
+					emailHash = hex.EncodeToString(h.Sum(nil))
+				}
+				keys := auth.ForgotKeys(ip, emailHash)
+				if d, _ := limiter.AllowAll(r.Context(), keys); !d.Allowed {
+					w.Header().Set("Retry-After", d.RetryAfter.String())
+					http.Error(w, "rate limited", http.StatusTooManyRequests)
+					return
+				}
+			case path == "/auth/mfa/verify" && r.Method == http.MethodPost:
+				sid := sm.GetString(r.Context(), "sid")
+				uid := sm.GetString(r.Context(), "uid")
+				keys := auth.MFAKeys(sid, uid)
+				if d, _ := limiter.AllowAll(r.Context(), keys); !d.Allowed {
+					w.Header().Set("Retry-After", d.RetryAfter.String())
+					http.Error(w, "rate limited", http.StatusTooManyRequests)
+					return
+				}
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+func extractEmailFromBody(r *http.Request) string {
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		return ""
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	var m map[string]string
+	if err := json.Unmarshal(body, &m); err != nil {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSpace(m["email"]))
+}
+
+func runMigrations(ctx context.Context, pool *pgxpool.Pool) error {
+	const migrationLockID = 0x4D414E4741534845 // "MANGASHE" as uint64
+	locked := false
+	err := pool.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock($1)`, migrationLockID).Scan(&locked)
+	if err != nil {
+		return err
+	}
+	if !locked {
+		slog.Info("outro processo esta executando migrations, aguardando...")
+		locked = false
+		err := pool.QueryRow(ctx, `SELECT pg_advisory_xact_lock($1)`, migrationLockID).Scan(&locked)
+		if err != nil {
+			return err
+		}
+	}
+
+	_, err = pool.Exec(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`)
+	if err != nil {
+		return err
+	}
+
+	var count int
+	err = pool.QueryRow(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&count)
+	if err != nil {
+		return err
+	}
+	if count == 0 {
+	knownMigrations := []string{
+		"0001_core",
+		"0010_seed_test",
+		"0011_search_vector",
+		"0012_authz_status",
+		"0013_cms_seed",
+		"0014_series_seed",
+		"0015_auth_hardening",
+		"0016_group_series_fk",
+		"0017_upload_pipeline",
+		"0018_worker_states",
+		"0019_upload_item_warning",
+		"0020_upload_state",
+	}
+		for _, name := range knownMigrations {
+			_, _ = pool.Exec(ctx, `INSERT INTO schema_migrations (name) VALUES ($1) ON CONFLICT DO NOTHING`, name)
+		}
+		slog.Info("schema_migrations inicializado com migrations existentes", "count", len(knownMigrations))
+		return nil
+	}
+
+	migrationsDir := "migrations"
+	entries, err := os.ReadDir(migrationsDir)
+	if err != nil {
+		return err
+	}
+
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		upFile := filepath.Join(migrationsDir, name, "up.sql")
+		if _, err := os.Stat(upFile); os.IsNotExist(err) {
+			continue
+		}
+		var applied bool
+		err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE name = $1)`, name).Scan(&applied)
+		if err != nil {
+			return err
+		}
+		if applied {
+			continue
+		}
+		sqlBytes, err := os.ReadFile(upFile)
+		if err != nil {
+			return err
+		}
+		_, err = pool.Exec(ctx, string(sqlBytes))
+		if err != nil {
+			return err
+		}
+		_, err = pool.Exec(ctx, `INSERT INTO schema_migrations (name) VALUES ($1)`, name)
+		if err != nil {
+			return err
+		}
+		slog.Info("migration aplicada", "name", name)
+	}
+
+	return nil
+}
+
+func getRedisAddr(cfg *config.Config) string {
+	if addr := os.Getenv("REDIS_ADDR"); addr != "" {
+		return addr
+	}
+	return "localhost:6379"
 }

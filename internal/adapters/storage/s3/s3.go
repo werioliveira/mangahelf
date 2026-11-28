@@ -158,7 +158,25 @@ func (s *S3) List(ctx context.Context, prefix string) ([]ports.ObjectInfo, error
 	return result, nil
 }
 
-var _ ports.Storage = (*S3)(nil)
+func (s *S3) Stat(ctx context.Context, key string) (ports.ObjectInfo, error) {
+	out, err := s.client.HeadObject(ctx, &s3.HeadObjectInput{
+		Bucket: aws.String(s.bucket),
+		Key:    aws.String(key),
+	})
+	if err != nil {
+		return ports.ObjectInfo{}, err
+	}
+	return ports.ObjectInfo{
+		Key:     key,
+		Size:    aws.ToInt64(out.ContentLength),
+		ETag:    aws.ToString(out.ETag),
+		ModTime: aws.ToTime(out.LastModified),
+	}, nil
+}
+
+func (s *S3) Head(ctx context.Context, key string) (ports.ObjectInfo, error) {
+	return s.Stat(ctx, key)
+}
 
 type errUnsupportedOpType struct{}
 

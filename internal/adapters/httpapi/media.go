@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"github.com/go-chi/chi/v5"
+	"github.com/mangashelf/mangashelf/internal/authz"
 	"github.com/mangashelf/mangashelf/internal/services"
 )
 
@@ -17,9 +17,9 @@ func NewMediaHandler(mediaSvc *services.MediaService, authSvc *services.AuthServ
 	return &MediaHandler{mediaSvc: mediaSvc, authSvc: authSvc}
 }
 
-func (h *MediaHandler) RegisterRoutes(r chi.Router) {
-	r.Post("/admin/uploads/presign", h.presignUpload)
-	r.Post("/admin/uploads", h.createUpload)
+func (h *MediaHandler) RegisterRoutes(r *authz.Router) {
+	r.HandlePolicy(http.MethodPost, "/admin/uploads/presign", authz.Require(authz.MediaUpload, authz.GlobalScopeFn()), h.presignUpload)
+	r.HandlePolicy(http.MethodPost, "/admin/uploads", authz.Require(authz.MediaManage, authz.GlobalScopeFn()), h.createUpload)
 }
 
 func (h *MediaHandler) requireAuth(w http.ResponseWriter, r *http.Request) (string, bool) {

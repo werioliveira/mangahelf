@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/mangashelf/mangashelf/internal/authz"
 	"github.com/mangashelf/mangashelf/internal/services"
 )
 
@@ -19,40 +20,21 @@ func NewAdminHandler(adminSvc *services.AdminService, authSvc *services.AuthServ
 	return &AdminHandler{adminSvc: adminSvc, authSvc: authSvc, chapterSvc: chapterSvc, seriesSvc: seriesSvc}
 }
 
-func (h *AdminHandler) RegisterRoutes(r chi.Router) {
-	r.Route("/admin", func(r chi.Router) {
-		r.Use(h.requireStaffMiddleware)
-		r.Get("/series", h.listSeries)
-		r.Post("/series", h.createSeries)
-		r.Patch("/series/{id}", h.updateSeries)
-		r.Delete("/series/{id}", h.deleteSeries)
-		r.Get("/users", h.listUsers)
-		r.Patch("/users/{id}", h.updateUser)
-		r.Get("/chapters", h.listChapters)
-		r.Post("/chapters", h.createChapter)
-		r.Patch("/chapters/{id}", h.updateChapter)
-		r.Delete("/chapters/{id}", h.deleteChapter)
-	})
-}
+func (h *AdminHandler) RegisterRoutes(r *authz.Router) {
+	r.HandlePolicy(http.MethodGet, "/admin/series", authz.Require(authz.SeriesView, authz.GlobalScopeFn()), h.listSeries)
+	r.HandlePolicy(http.MethodPost, "/admin/series", authz.Require(authz.SeriesManage, authz.GlobalScopeFn()), h.createSeries)
+	r.HandlePolicy(http.MethodPatch, "/admin/series/{id}", authz.Require(authz.SeriesManage, authz.GlobalScopeFn()), h.updateSeries)
+	r.HandlePolicy(http.MethodDelete, "/admin/series/{id}", authz.Require(authz.SeriesManage, authz.GlobalScopeFn()), h.deleteSeries)
+	r.HandlePolicy(http.MethodGet, "/admin/users", authz.Require(authz.UserView, authz.GlobalScopeFn()), h.listUsers)
+	r.HandlePolicy(http.MethodPatch, "/admin/users/{id}", authz.Require(authz.UserManage, authz.GlobalScopeFn()), h.updateUser)
+	r.HandlePolicy(http.MethodGet, "/admin/chapters", authz.Require(authz.ChapterView, authz.GlobalScopeFn()), h.listChapters)
+	r.HandlePolicy(http.MethodPost, "/admin/chapters", authz.Require(authz.ChapterManage, authz.GlobalScopeFn()), h.createChapter)
+	r.HandlePolicy(http.MethodPatch, "/admin/chapters/{id}", authz.Require(authz.ChapterManage, authz.GlobalScopeFn()), h.updateChapter)
+	r.HandlePolicy(http.MethodDelete, "/admin/chapters/{id}", authz.Require(authz.ChapterManage, authz.GlobalScopeFn()), h.deleteChapter)
 
-func (h *AdminHandler) requireStaffMiddleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		userID, ok := h.authSvc.UserIDFromSession(r)
-		if !ok {
-			http.Error(w, "nao autenticado", http.StatusUnauthorized)
-			return
-		}
-		isStaff, err := h.adminSvc.IsStaff(r.Context(), userID)
-		if err != nil {
-			http.Error(w, "erro ao verificar permissao", http.StatusInternalServerError)
-			return
-		}
-		if !isStaff {
-			http.Error(w, "permissao negada (staff requerido)", http.StatusForbidden)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
+	// Etapa 7: revisão e ordenação de páginas (reaproveita o *sql.DB do authSvc).
+	orderSvc := services.NewChapterOrderService(h.authSvc.DB())
+	NewChaptersHandler(orderSvc).RegisterRoutes(r)
 }
 
 func (h *AdminHandler) listSeries(w http.ResponseWriter, r *http.Request) {

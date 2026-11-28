@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/mangashelf/mangashelf/internal/authz"
 	"github.com/mangashelf/mangashelf/internal/services"
 )
 
@@ -20,25 +21,9 @@ func NewSettingsHandler(settingsSvc *services.SettingService, authSvc *services.
 	}
 }
 
-func (h *SettingsHandler) RegisterRoutes(r chi.Router) {
-	r.Route("/admin/settings", func(r chi.Router) {
-		r.Use(h.requireStaffMiddleware)
-		r.Get("/", h.listSettings)
-		r.Patch("/{key}", h.updateSetting)
-	})
-}
-
-func (h *SettingsHandler) requireStaffMiddleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		userID, ok := h.authSvc.UserIDFromSession(r)
-		if !ok {
-			http.Error(w, "nao autenticado", http.StatusUnauthorized)
-			return
-		}
-		// TODO: verificar isStaff via SettingService.IsStaff quando o deadlock do DB for resolvido
-		_ = userID
-		next.ServeHTTP(w, r)
-	})
+func (h *SettingsHandler) RegisterRoutes(r *authz.Router) {
+	r.HandlePolicy(http.MethodGet, "/admin/settings", authz.Require(authz.SettingsView, authz.GlobalScopeFn()), h.listSettings)
+	r.HandlePolicy(http.MethodPatch, "/admin/settings/{key}", authz.Require(authz.SettingsManage, authz.GlobalScopeFn()), h.updateSetting)
 }
 
 type settingUpdateInput struct {

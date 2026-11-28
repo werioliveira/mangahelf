@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strconv"
 	"time"
 )
@@ -42,7 +43,10 @@ type SeriesAdmin struct {
 	Title       string `json:"title"`
 	Slug        string `json:"slug"`
 	Synopsis    string `json:"synopsis"`
-	Access      string `json:"access"`
+	Type        string `json:"type"`
+	Status            string `json:"status"`
+	Access            string `json:"access"`
+	PublicationStatus string `json:"publication_status"`
 	GroupID     string `json:"group_id,omitempty"`
 	State       string `json:"state"`
 	ChapterCount int   `json:"chapter_count"`
@@ -52,11 +56,11 @@ type SeriesAdmin struct {
 // ListSeriesAdmin lista todas as series para moderacao.
 func (s *AdminService) ListSeriesAdmin(ctx context.Context) ([]SeriesAdmin, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT s.id, s.title, s.slug, s.synopsis, s.access, s.group_id,
+		`SELECT s.id, s.title, s.slug, s.synopsis, s.type, s.status, s.access, s.publication_status, s.group_id,
 		       COUNT(c.id) as chapter_count, s.created_at
 		 FROM series s
 		 LEFT JOIN chapters c ON c.series_id = s.id
-		 GROUP BY s.id, s.title, s.slug, s.synopsis, s.access, s.group_id, s.created_at
+		 GROUP BY s.id, s.title, s.slug, s.synopsis, s.type, s.status, s.access, s.publication_status, s.group_id, s.created_at
 		 ORDER BY s.created_at DESC`)
 	if err != nil {
 		return nil, err
@@ -68,7 +72,7 @@ func (s *AdminService) ListSeriesAdmin(ctx context.Context) ([]SeriesAdmin, erro
 		var se SeriesAdmin
 		var gid sql.NullString
 		var synopsis sql.NullString
-		if err := rows.Scan(&se.ID, &se.Title, &se.Slug, &synopsis, &se.Access, &gid, &se.ChapterCount, &se.CreatedAt); err != nil {
+		if err := rows.Scan(&se.ID, &se.Title, &se.Slug, &synopsis, &se.Type, &se.Status, &se.Access, &se.PublicationStatus, &gid, &se.ChapterCount, &se.CreatedAt); err != nil {
 			return nil, err
 		}
 		if synopsis.Valid {
@@ -84,9 +88,10 @@ func (s *AdminService) ListSeriesAdmin(ctx context.Context) ([]SeriesAdmin, erro
 
 // AdminChapterUpdate representa mudancas permitidas por admin em um capitulo.
 type AdminChapterUpdate struct {
-	State  *string `json:"state,omitempty"`
-	Access *string `json:"access,omitempty"`
-	Title  *string `json:"title,omitempty"`
+	State   *string `json:"state,omitempty"`
+	Access  *string `json:"access,omitempty"`
+	Title   *string `json:"title,omitempty"`
+	Number  *int    `json:"number,omitempty"`
 }
 
 // UpdateChapterAdmin permite que staff edite um capitulo.
@@ -118,6 +123,37 @@ func (s *AdminService) UpdateChapterAdmin(ctx context.Context, chapterID string,
 	if in.Title != nil {
 		sets = append(sets, "title=$"+strconv.Itoa(argIdx))
 		args = append(args, *in.Title)
+		argIdx++
+	}
+	if in.Number != nil {
+		if *in.Number <= 0 {
+			return errors.New("numero do capitulo deve ser maior que zero")
+		}
+		// Verifica se o novo número já existe nesta série
+		var seriesID string
+		err := s.db.QueryRowContext(ctx, `SELECT series_id FROM chapters WHERE id=$1`, chapterID).Scan(&seriesID)
+		if err != nil {
+			return err
+		}
+		var existingID string
+		err = s.db.QueryRowContext(ctx, `SELECT id FROM chapters WHERE series_id=$1 AND number=$2 AND id<>$3`, seriesID, *in.Number, chapterID).Scan(&existingID)
+		if err == nil {
+			// Número já existe: renumera o capítulo existente para o próximo livre
+			var nextFree int
+			err = s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(number), 0)::int FROM chapters WHERE series_id=$1 AND number>=$2`, seriesID, *in.Number+1).Scan(&nextFree)
+			if err != nil {
+				return err
+			}
+			nextFree++
+			_, err = s.db.ExecContext(ctx, `UPDATE chapters SET number=$1 WHERE id=$2`, nextFree, existingID)
+			if err != nil {
+				return fmt.Errorf("falha ao renumera capítulo existente: %w", err)
+			}
+		} else if err != sql.ErrNoRows {
+			return err
+		}
+		sets = append(sets, "number=$"+strconv.Itoa(argIdx))
+		args = append(args, *in.Number)
 		argIdx++
 	}
 	if len(sets) == 0 {

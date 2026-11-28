@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/mangashelf/mangashelf/internal/authz"
 	"github.com/mangashelf/mangashelf/internal/services"
 )
 
@@ -21,34 +22,18 @@ func NewVipHandler(vipSvc *services.VipService, authSvc *services.AuthService) *
 	}
 }
 
-func (h *VipHandler) requireAuthMiddleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, ok := h.authSvc.UserIDFromSession(r)
-		if !ok {
-			http.Error(w, "nao autenticado", http.StatusUnauthorized)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}
+func (h *VipHandler) RegisterRoutes(r *authz.Router) {
+	r.HandlePolicy(http.MethodGet, "/vip/plans", authz.Authenticated(), h.listPlans)
+	r.HandlePolicy(http.MethodPost, "/vip/plans", authz.Require(authz.VIPManage, authz.GlobalScopeFn()), h.createPlan)
+	r.HandlePolicy(http.MethodPost, "/vip/grant", authz.Require(authz.VIPManage, authz.GlobalScopeFn()), h.grantVip)
+	r.HandlePolicy(http.MethodPost, "/vip/voucher", authz.Authenticated(), h.redeemVoucher)
+	r.HandlePolicy(http.MethodPost, "/vip/vouchers", authz.Require(authz.VIPManage, authz.GlobalScopeFn()), h.createVoucher)
+	r.HandlePolicy(http.MethodGet, "/vip/me", authz.Authenticated(), h.me)
 
-func (h *VipHandler) RegisterRoutes(r chi.Router) {
-	r.Route("/vip", func(r chi.Router) {
-		r.Use(h.requireAuthMiddleware)
-		r.Get("/plans", h.listPlans)
-		r.Post("/plans", h.createPlan)
-		r.Post("/grant", h.grantVip)
-		r.Post("/voucher", h.redeemVoucher)
-		r.Post("/vouchers", h.createVoucher)
-		r.Get("/me", h.me)
-	})
-	r.Route("/admin/vip", func(r chi.Router) {
-		r.Use(h.requireAuthMiddleware)
-		r.Get("/plans", h.listPlans)
-		r.Post("/plans", h.createPlan)
-		r.Patch("/plans/{id}", h.updatePlan)
-		r.Delete("/plans/{id}", h.deletePlan)
-	})
+	r.HandlePolicy(http.MethodGet, "/admin/vip/plans", authz.Require(authz.VIPView, authz.GlobalScopeFn()), h.listPlans)
+	r.HandlePolicy(http.MethodPost, "/admin/vip/plans", authz.Require(authz.VIPManage, authz.GlobalScopeFn()), h.createPlan)
+	r.HandlePolicy(http.MethodPatch, "/admin/vip/plans/{id}", authz.Require(authz.VIPManage, authz.GlobalScopeFn()), h.updatePlan)
+	r.HandlePolicy(http.MethodDelete, "/admin/vip/plans/{id}", authz.Require(authz.VIPManage, authz.GlobalScopeFn()), h.deletePlan)
 }
 
 func (h *VipHandler) listPlans(w http.ResponseWriter, r *http.Request) {

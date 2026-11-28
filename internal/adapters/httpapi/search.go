@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strconv"
 
-	"github.com/go-chi/chi/v5"
+	"github.com/mangashelf/mangashelf/internal/authz"
 	"github.com/mangashelf/mangashelf/internal/services"
 )
 
@@ -19,8 +19,8 @@ func NewSearchHandler(searchSvc *services.SearchService, seriesSvc *services.Ser
 	return &SearchHandler{searchSvc: searchSvc, seriesSvc: seriesSvc}
 }
 
-func (h *SearchHandler) RegisterRoutes(r chi.Router) {
-	r.Get("/search", h.search)
+func (h *SearchHandler) RegisterRoutes(r *authz.Router) {
+	r.HandlePolicy(http.MethodGet, "/search", authz.Public(), h.search)
 }
 
 type searchSeriesResult struct {

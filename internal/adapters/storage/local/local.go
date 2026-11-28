@@ -65,6 +65,58 @@ func (l *Local) List(ctx context.Context, prefix string) ([]ports.ObjectInfo, er
 	return out, err
 }
 
-var _ ports.Storage = (*Local)(nil)
+func (l *Local) Stat(ctx context.Context, key string) (ports.ObjectInfo, error) {
+	fi, err := os.Stat(l.path(key))
+	if err != nil {
+		return ports.ObjectInfo{}, err
+	}
+	return ports.ObjectInfo{
+		Key:     key,
+		Size:    fi.Size(),
+		ETag:    "",
+		ModTime: fi.ModTime(),
+	}, nil
+}
 
-var errNotImplemented = errors.New("not implemented")
+func (l *Local) Head(ctx context.Context, key string) (ports.ObjectInfo, error) {
+	return l.Stat(ctx, key)
+}
+
+func (l *Local) Copy(ctx context.Context, srcKey, dstKey string) error {
+	data, err := os.ReadFile(l.path(srcKey))
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(l.path(dstKey), data, 0o600)
+}
+
+func (l *Local) DeletePrefix(ctx context.Context, prefix string) error {
+	return filepath.Walk(l.root, func(p string, fi os.FileInfo, err error) error {
+		if err != nil || fi.IsDir() {
+			return nil
+		}
+		rel, _ := filepath.Rel(l.root, p)
+		if prefix == "" || (len(rel) >= len(prefix) && rel[:len(prefix)] == prefix) {
+			os.Remove(p)
+		}
+		return nil
+	})
+}
+
+func (l *Local) CreateMultipart(ctx context.Context, key string) (string, error) {
+	return "", errors.New("multipart not supported by local storage")
+}
+
+func (l *Local) PresignPutPart(ctx context.Context, key, uploadID string, partNumber int32, ttl time.Duration) (string, error) {
+	return "", errors.New("multipart not supported by local storage")
+}
+
+func (l *Local) CompleteMultipart(ctx context.Context, key, uploadID string, parts []ports.CompletedPart) error {
+	return errors.New("multipart not supported by local storage")
+}
+
+func (l *Local) AbortMultipart(ctx context.Context, key, uploadID string) error {
+	return errors.New("multipart not supported by local storage")
+}
+
+var _ ports.MultipartStorage = (*Local)(nil)

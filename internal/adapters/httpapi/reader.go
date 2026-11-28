@@ -2,9 +2,15 @@ package httpapi
 
 import (
 	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"mime"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/mangashelf/mangashelf/internal/authz"
 	"github.com/mangashelf/mangashelf/internal/ports"
 	"github.com/mangashelf/mangashelf/internal/services"
 )
@@ -22,14 +28,34 @@ type ReaderHandler struct {
 	imageSvc   *services.ImageURLBuilder
 	authSvc    *services.AuthService
 	accessSvc  *services.AccessResolver
+	st         ports.Storage
 }
 
-func NewReaderHandler(pageSvc *services.PageService, imageSvc *services.ImageURLBuilder, authSvc *services.AuthService, accessSvc *services.AccessResolver) *ReaderHandler {
-	return &ReaderHandler{pageSvc: pageSvc, imageSvc: imageSvc, authSvc: authSvc, accessSvc: accessSvc}
+func NewReaderHandler(pageSvc *services.PageService, imageSvc *services.ImageURLBuilder, authSvc *services.AuthService, accessSvc *services.AccessResolver, st ports.Storage) *ReaderHandler {
+	return &ReaderHandler{pageSvc: pageSvc, imageSvc: imageSvc, authSvc: authSvc, accessSvc: accessSvc, st: st}
 }
 
-func (h *ReaderHandler) RegisterRoutes(r chi.Router) {
-	r.Get("/chapters/{id}/pages", h.pages)
+func (h *ReaderHandler) RegisterRoutes(r *authz.Router) {
+	r.HandlePolicy(http.MethodGet, "/chapters/{id}/pages", authz.Public(), h.pages)
+	r.HandlePolicy(http.MethodGet, "/api/pages", authz.Public(), h.servePageImage)
+}
+
+func (h *ReaderHandler) scopeChapter() authz.ScopeFn {
+	return func(r *http.Request) (authz.Scope, error) {
+		id := chi.URLParam(r, "id")
+		if id == "" {
+			return authz.Scope{}, errors.New("missing chapter id")
+		}
+		ch, err := h.accessSvc.ChapterInfo(r.Context(), id)
+		if err != nil {
+			return authz.Scope{}, err
+		}
+		gid, err := uuid.Parse(ch.GroupID)
+		if err != nil {
+			return authz.Scope{}, errors.New("invalid group id")
+		}
+		return authz.GroupScope(gid), nil
+	}
 }
 
 func (h *ReaderHandler) requireAuth(w http.ResponseWriter, r *http.Request) (string, bool) {
@@ -48,6 +74,7 @@ func (h *ReaderHandler) pages(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "chapter_id invalido", http.StatusBadRequest)
 		return
 	}
+	slog.Info("pages endpoint chamado", "chapterId", chapterID, "userID", userID)
 
 	variant := r.URL.Query().Get("variant")
 	if variant == "" {
@@ -57,19 +84,23 @@ func (h *ReaderHandler) pages(w http.ResponseWriter, r *http.Request) {
 	// Resolver único de acesso (proteção VIP/early/vip_only)
 	can, err := h.accessSvc.CanRead(r.Context(), userID, chapterID)
 	if err != nil {
+		slog.Error("pages CanRead erro", "chapterId", chapterID, "userID", userID, "err", err)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	if !can {
+		slog.Warn("pages acesso negado", "chapterId", chapterID, "userID", userID)
 		http.Error(w, "acesso negado a este capitulo", http.StatusForbidden)
 		return
 	}
 
 	pages, err := h.pageSvc.List(r.Context(), chapterID)
 	if err != nil {
+		slog.Error("pages List erro", "chapterId", chapterID, "err", err)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	slog.Info("pages retornadas", "chapterId", chapterID, "count", len(pages))
 
 	out := make([]PageResponse, len(pages))
 	for i, p := range pages {
@@ -82,6 +113,7 @@ func (h *ReaderHandler) pages(w http.ResponseWriter, r *http.Request) {
 		}
 		u, err := h.imageSvc.Build(r.Context(), pp, variant)
 		if err != nil {
+			slog.Warn("pages Build URL erro", "chapterId", chapterID, "pageNumber", p.Number, "err", err)
 			u = ""
 		}
 		out[i] = PageResponse{
@@ -93,6 +125,45 @@ func (h *ReaderHandler) pages(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+func (h *ReaderHandler) servePageImage(w http.ResponseWriter, r *http.Request) {
+	storageKey := r.URL.Query().Get("key")
+	slog.Info("servePageImage chamada", "path", r.URL.Path, "key", storageKey, "rawQuery", r.URL.RawQuery)
+	if storageKey == "" {
+		http.Error(w, "key invalido", http.StatusBadRequest)
+		return
+	}
+
+	rc, err := h.st.Get(r.Context(), storageKey)
+	if err != nil {
+		slog.Error("erro ao buscar imagem no storage", "storageKey", storageKey, "err", err)
+		http.Error(w, "imagem nao encontrada", http.StatusNotFound)
+		return
+	}
+	defer rc.Close()
+
+	contentType := mime.TypeByExtension("." + filepathExt(storageKey))
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	if _, err := io.Copy(w, rc); err != nil {
+		slog.Error("erro ao streamar imagem", "storageKey", storageKey, "err", err)
+	}
+}
+
+func filepathExt(path string) string {
+	for i := len(path) - 1; i >= 0; i-- {
+		if path[i] == '.' {
+			return path[i+1:]
+		}
+		if path[i] == '/' {
+			break
+		}
+	}
+	return ""
 }
 
 var _ = context.Background

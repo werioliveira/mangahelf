@@ -26,6 +26,7 @@ type Series struct {
 	PublicAt         string `json:"public_at,omitempty"`
 	CoverStorageKey  string `json:"cover_storage_key,omitempty"`
 	GroupID          string `json:"group_id,omitempty"`
+	ChapterCount     int    `json:"chapter_count"`
 	CreatedAt        string `json:"created_at"`
 	UpdatedAt        string `json:"updated_at"`
 }
@@ -55,17 +56,20 @@ type UpdateSeriesInput struct {
 	OriginalLanguage *string `json:"original_language,omitempty"`
 	ReleaseYear      *int    `json:"release_year,omitempty"`
 	Access           *string `json:"access,omitempty"`
+	PublicationStatus *string `json:"publication_status,omitempty"`
 	CoverStorageKey  *string `json:"cover_storage_key,omitempty"`
 	GroupID          *string `json:"group_id,omitempty"`
 	PublicAt         *string `json:"public_at,omitempty"`
 }
 
 type SeriesService struct {
-	db *sql.DB
+	db  *sql.DB
+	cache ports.Cache
+	st  ports.MultipartStorage
 }
 
-func NewSeriesService(db *sql.DB) *SeriesService {
-	return &SeriesService{db: db}
+func NewSeriesService(db *sql.DB, cache ports.Cache, st ports.MultipartStorage) *SeriesService {
+	return &SeriesService{db: db, cache: cache, st: st}
 }
 
 func (s *SeriesService) Create(ctx context.Context, in CreateSeriesInput) (Series, error) {
@@ -93,6 +97,22 @@ func (s *SeriesService) Create(ctx context.Context, in CreateSeriesInput) (Serie
 	var gid any
 	if in.GroupID != "" {
 		gid = in.GroupID
+	} else {
+		// Busca grupo existente (padrão ou qualquer um) para usar como group_id
+		var existingGroupID string
+		err := s.db.QueryRowContext(ctx, `SELECT id FROM groups WHERE slug = 'padrao' LIMIT 1`).Scan(&existingGroupID)
+		if err != nil {
+			// Se não existe grupo 'padrao', cria um grupo padrão automaticamente
+			_, err = s.db.ExecContext(ctx, `INSERT INTO groups (name, slug) VALUES ($1, $2) ON CONFLICT (slug) DO NOTHING`, "Grupo Padrão", "padrao")
+			if err != nil {
+				return Series{}, fmt.Errorf("falha ao criar grupo padrão: %w", err)
+			}
+			err = s.db.QueryRowContext(ctx, `SELECT id FROM groups WHERE slug = 'padrao' LIMIT 1`).Scan(&existingGroupID)
+			if err != nil {
+				return Series{}, fmt.Errorf("falha ao obter grupo padrão: %w", err)
+			}
+		}
+		gid = existingGroupID
 	}
 	var pubAt any
 	if in.PublicAt != nil && *in.PublicAt != "" {
@@ -114,20 +134,30 @@ func (s *SeriesService) Create(ctx context.Context, in CreateSeriesInput) (Serie
 	}
 	st := Series{ID: id, Title: in.Title, Slug: in.Slug, Synopsis: in.Synopsis, Type: in.Type, Status: in.Status, Demography: in.Demography, OriginalLanguage: in.OriginalLanguage, ReleaseYear: in.ReleaseYear, Access: in.Access}
 	if coverKey != nil {
-		st.CoverStorageKey = coverKey.(string)
+		switch v := coverKey.(type) {
+		case string:
+			st.CoverStorageKey = v
+		case []uint8:
+			st.CoverStorageKey = string(v)
+		}
 	}
 	if gid != nil {
-		st.GroupID = gid.(string)
+		switch v := gid.(type) {
+		case string:
+			st.GroupID = v
+		case []uint8:
+			st.GroupID = string(v)
+		}
 	}
 	return st, nil
 }
 
 func (s *SeriesService) List(ctx context.Context, publicOnly bool) ([]Series, error) {
-	query := `SELECT id, title, slug, synopsis, type, status, demography, original_language, release_year, access, publication_status, published_at, public_at, cover_storage_key, group_id, created_at, updated_at FROM series`
+	query := `SELECT s.id, s.title, s.slug, s.synopsis, s.type, s.status, s.demography, s.original_language, s.release_year, s.access, s.publication_status, s.published_at, s.public_at, s.cover_storage_key, s.group_id, (SELECT COUNT(*) FROM chapters c WHERE c.series_id = s.id AND c.state = 'published'), s.created_at, s.updated_at FROM series s`
 	args := []any{}
 	if publicOnly {
-		query += " WHERE access=$1 AND publication_status=$2"
-		args = append(args, "public", "published")
+		query += " WHERE publication_status=$1"
+		args = append(args, "published")
 	}
 	query += " ORDER BY created_at DESC"
 	rows, err := s.db.QueryContext(ctx, query, args...)
@@ -141,7 +171,7 @@ func (s *SeriesService) List(ctx context.Context, publicOnly bool) ([]Series, er
 		var gid, coverKey sql.NullString
 		var pubAt, publishedAt sql.NullTime
 		var releaseYear sql.NullInt32
-		if err := rows.Scan(&st.ID, &st.Title, &st.Slug, &st.Synopsis, &st.Type, &st.Status, &st.Demography, &st.OriginalLanguage, &releaseYear, &st.Access, &st.PublicationStatus, &publishedAt, &pubAt, &coverKey, &gid, &st.CreatedAt, &st.UpdatedAt); err != nil {
+		if err := rows.Scan(&st.ID, &st.Title, &st.Slug, &st.Synopsis, &st.Type, &st.Status, &st.Demography, &st.OriginalLanguage, &releaseYear, &st.Access, &st.PublicationStatus, &publishedAt, &pubAt, &coverKey, &gid, &st.ChapterCount, &st.CreatedAt, &st.UpdatedAt); err != nil {
 			return nil, err
 		}
 		if releaseYear.Valid {
@@ -175,7 +205,7 @@ func (s *SeriesService) GetByIDs(ctx context.Context, ids []string) ([]Series, e
 		placeholders[i] = fmt.Sprintf("$%d", i+1)
 		args[i] = id
 	}
-	query := `SELECT id, title, slug, synopsis, type, status, demography, original_language, release_year, access, publication_status, published_at, public_at, cover_storage_key, group_id, created_at, updated_at FROM series WHERE id IN (` + strings.Join(placeholders, ",") + `) ORDER BY created_at DESC`
+	query := `SELECT id, title, slug, synopsis, type, status, demography, original_language, release_year, access, publication_status, published_at, public_at, cover_storage_key, group_id, (SELECT COUNT(*) FROM chapters c WHERE c.series_id = series.id AND c.state = 'published'), created_at, updated_at FROM series WHERE id IN (` + strings.Join(placeholders, ",") + `) ORDER BY created_at DESC`
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
@@ -187,7 +217,7 @@ func (s *SeriesService) GetByIDs(ctx context.Context, ids []string) ([]Series, e
 		var gid, coverKey sql.NullString
 		var pubAt, publishedAt sql.NullTime
 		var releaseYear sql.NullInt32
-		if err := rows.Scan(&st.ID, &st.Title, &st.Slug, &st.Synopsis, &st.Type, &st.Status, &st.Demography, &st.OriginalLanguage, &releaseYear, &st.Access, &st.PublicationStatus, &publishedAt, &pubAt, &coverKey, &gid, &st.CreatedAt, &st.UpdatedAt); err != nil {
+		if err := rows.Scan(&st.ID, &st.Title, &st.Slug, &st.Synopsis, &st.Type, &st.Status, &st.Demography, &st.OriginalLanguage, &releaseYear, &st.Access, &st.PublicationStatus, &publishedAt, &pubAt, &coverKey, &gid, &st.ChapterCount, &st.CreatedAt, &st.UpdatedAt); err != nil {
 			return nil, err
 		}
 		if releaseYear.Valid {
@@ -248,9 +278,9 @@ func (s *SeriesService) GetBySlug(ctx context.Context, slug string) (Series, err
 	var pubAt, publishedAt sql.NullTime
 	var releaseYear sql.NullInt32
 	err := s.db.QueryRowContext(ctx,
-		`SELECT id, title, slug, synopsis, type, status, demography, original_language, release_year, access, publication_status, published_at, public_at, cover_storage_key, group_id, created_at, updated_at FROM series WHERE slug=$1`,
+		`SELECT s.id, s.title, s.slug, s.synopsis, s.type, s.status, s.demography, s.original_language, s.release_year, s.access, s.publication_status, s.published_at, s.public_at, s.cover_storage_key, s.group_id, (SELECT COUNT(*) FROM chapters c WHERE c.series_id = s.id AND c.state = 'published'), s.created_at, s.updated_at FROM series s WHERE s.slug=$1`,
 		slug,
-	).Scan(&st.ID, &st.Title, &st.Slug, &st.Synopsis, &st.Type, &st.Status, &st.Demography, &st.OriginalLanguage, &releaseYear, &st.Access, &st.PublicationStatus, &publishedAt, &pubAt, &coverKey, &gid, &st.CreatedAt, &st.UpdatedAt)
+	).Scan(&st.ID, &st.Title, &st.Slug, &st.Synopsis, &st.Type, &st.Status, &st.Demography, &st.OriginalLanguage, &releaseYear, &st.Access, &st.PublicationStatus, &publishedAt, &pubAt, &coverKey, &gid, &st.ChapterCount, &st.CreatedAt, &st.UpdatedAt)
 	if err != nil {
 		return Series{}, err
 	}
@@ -305,6 +335,9 @@ func (s *SeriesService) Update(ctx context.Context, id string, in UpdateSeriesIn
 	if in.Access != nil {
 		st.Access = *in.Access
 	}
+	if in.PublicationStatus != nil {
+		st.PublicationStatus = *in.PublicationStatus
+	}
 	if in.CoverStorageKey != nil {
 		st.CoverStorageKey = *in.CoverStorageKey
 	}
@@ -331,21 +364,40 @@ func (s *SeriesService) Update(ctx context.Context, id string, in UpdateSeriesIn
 		pubAt = st.PublicAt
 	}
 	_, err = s.db.ExecContext(ctx,
-		`UPDATE series SET title=$1, slug=$2, synopsis=$3, type=$4, status=$5, demography=$6, original_language=$7, release_year=$8, access=$9, cover_storage_key=$10, group_id=$11, public_at=$12, updated_at=now() WHERE id=$13`,
-		st.Title, st.Slug, st.Synopsis, st.Type, st.Status, st.Demography, st.OriginalLanguage, st.ReleaseYear, st.Access, coverKey, gid, pubAt, id)
+		`UPDATE series SET title=$1, slug=$2, synopsis=$3, type=$4, status=$5, demography=$6, original_language=$7, release_year=$8, access=$9, publication_status=$10, cover_storage_key=$11, group_id=$12, public_at=$13, updated_at=now() WHERE id=$14`,
+		st.Title, st.Slug, st.Synopsis, st.Type, st.Status, st.Demography, st.OriginalLanguage, st.ReleaseYear, st.Access, st.PublicationStatus, coverKey, gid, pubAt, id)
 	return st, err
 }
 
 func (s *SeriesService) Delete(ctx context.Context, id string) error {
-	res, err := s.db.ExecContext(ctx, "DELETE FROM series WHERE id=$1", id)
+	var exists bool
+	err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM series WHERE id=$1)", id).Scan(&exists)
 	if err != nil {
 		return err
 	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
+	if !exists {
 		return fmt.Errorf("serie nao encontrada: %s", id)
 	}
+	if _, err := s.db.ExecContext(ctx, "DELETE FROM series WHERE id=$1", id); err != nil {
+		return err
+	}
+	if s.st != nil {
+		prefix := "series/" + id + "/"
+		if err := s.st.DeletePrefix(ctx, prefix); err != nil {
+			return err
+		}
+	}
+	s.invalidateCache(ctx, id)
 	return nil
+}
+
+func (s *SeriesService) invalidateCache(ctx context.Context, id string) {
+	if s.cache == nil {
+		return
+	}
+	for _, k := range []string{"series:detail:" + id, "series:list:public", "home:series"} {
+		_ = s.cache.Delete(ctx, k)
+	}
 }
 
 var _ = ports.User{}
