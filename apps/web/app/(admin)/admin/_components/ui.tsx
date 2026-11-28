@@ -255,7 +255,7 @@ export const StatCard = ({
   const t = tones[tone] || tones.indigo;
   return (
     <div className="rounded-2xl border border-white/[0.06] bg-[#111830] p-5">
-      <div className="mb-5 grid h-11 w-11 place-items-center rounded-full ${t.bg} ${t.text}">
+      <div className={`mb-5 grid h-11 w-11 place-items-center rounded-full ${t.bg} ${t.text}`}>
         <Icon name={iconName} className="w-5 h-5" />
       </div>
       <p className="text-[28px] font-bold leading-none tracking-tight text-white">{value}</p>
@@ -265,8 +265,65 @@ export const StatCard = ({
   );
 };
 
-export const Th = ({ children, right }: { children?: React.ReactNode; right?: boolean }) => (
-  <th className={`px-5 py-3 text-xs font-medium text-slate-500 ${right ? "text-right" : ""}`}>{children}</th>
+export const Th = ({ children, right, className = "" }: { children?: React.ReactNode; right?: boolean; className?: string }) => (
+  <th className={`px-5 py-3 text-xs font-medium text-slate-500 ${right ? "text-right" : ""} ${className}`}>{children}</th>
 );
 
 export const errMsg = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback);
+
+// ---------------- CSRF-aware fetch helper ----------------
+
+let csrfToken: string | null = null;
+let csrfFetching = false;
+
+export async function ensureCsrfToken(): Promise<string | null> {
+  if (csrfToken) return csrfToken;
+  if (csrfFetching) {
+    // aguarda a requisicao em andamento
+    for (let i = 0; i < 50; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      if (csrfToken) return csrfToken;
+    }
+    return csrfToken;
+  }
+  csrfFetching = true;
+  try {
+    const res = await fetch(`${API_URL}/admin/series`, {
+      credentials: "include",
+      headers: { "X-MS-Admin": "1" },
+    });
+    const token = res.headers.get("X-CSRF-Token");
+    if (token) csrfToken = token;
+    return csrfToken;
+  } finally {
+    csrfFetching = false;
+  }
+}
+
+export async function apiFetch(
+  input: string,
+  init: RequestInit = {},
+): Promise<Response> {
+  const isStateChanging =
+    init.method === "POST" || init.method === "PUT" || init.method === "DELETE" || init.method === "PATCH";
+
+  const headers: Record<string, string> = {};
+  if (init.headers) {
+    if (init.headers instanceof Headers) {
+      init.headers.forEach((v, k) => (headers[k] = v));
+    } else if (Array.isArray(init.headers)) {
+      for (const [k, v] of init.headers) headers[k] = v;
+    } else {
+      Object.assign(headers, init.headers);
+    }
+  }
+
+  if (isStateChanging) {
+    const token = await ensureCsrfToken();
+    if (token) headers["X-CSRF-Token"] = token;
+  }
+  headers["X-MS-Admin"] = "1";
+
+  return fetch(`${API_URL}${input}`, { ...init, headers, credentials: "include" });
+}
+

@@ -41,11 +41,14 @@ export function CoverUploader({ coverUrl, onUploaded, onRemoved }: Props) {
     setUploading(true);
     setProgress(0);
     try {
+      // 0. Obter CSRF token
+      const csrfRes = await fetch(`${API_URL}/admin/settings`, { credentials: "include" });
+      const csrfToken = csrfRes.headers.get("X-CSRF-Token") || "";
       // 1. Pede URL pré-assinada ao backend
       const presignRes = await fetch(`${API_URL}/admin/uploads/presign`, {
         method: "POST",
         credentials: "include",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken, "X-MS-Admin": "1" },
         body: JSON.stringify({
           filename: file.name,
           content_type: file.type,

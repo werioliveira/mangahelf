@@ -55,13 +55,13 @@ export default function ChaptersPage() {
 
     const loadChapters = async () => {
       try {
-        const res = await fetch(`${API_URL}/admin/chapters`, { credentials: "include" });
+        const res = await fetch(`${API_URL}/admin/chapters`, { credentials: "include", headers: { "X-MS-Admin": "1" } });
         if (!res.ok) throw new Error((await res.text()) || `Erro ${res.status}`);
         const data = (await res.json()) as Chapter[];
         setChapters(data ?? []);
 
         // Buscar títulos das séries para exibir na tabela
-        const seriesRes = await fetch(`${API_URL}/admin/series`, { credentials: "include" });
+        const seriesRes = await fetch(`${API_URL}/admin/series`, { credentials: "include", headers: { "X-MS-Admin": "1" } });
         if (seriesRes.ok) {
           const seriesData = (await seriesRes.json()) as { id: string; title: string }[];
           const map = new Map<string, string>();
@@ -107,7 +107,7 @@ export default function ChaptersPage() {
       const res = await fetch(`${API_URL}/admin/chapters/${editing.id}`, {
         method: "PATCH",
         credentials: "include",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "X-MS-Admin": "1" },
         body: JSON.stringify({ state: editState, access: editAccess }),
       });
       if (!res.ok) throw new Error((await res.text()) || "Erro ao salvar");
@@ -128,6 +128,7 @@ export default function ChaptersPage() {
       const res = await fetch(`${API_URL}/admin/chapters/${toDelete.id}`, {
         method: "DELETE",
         credentials: "include",
+        headers: { "X-MS-Admin": "1" },
       });
       if (!res.ok) throw new Error((await res.text()) || "Erro ao excluir");
       setChapters((p) => p.filter((c) => c.id !== toDelete.id));

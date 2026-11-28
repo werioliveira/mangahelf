@@ -1,10 +1,14 @@
+
+
 import Link from "next/link";
 import {
   Badge, Btn, Empty, Field, Icon, Modal, PageHeader, Panel, SearchBox, Segmented, Spinner, Th,
   errMsg, fmtDate, inputCls, useToast, StatCard, type Tone,
 } from "./_components/ui";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "/api";
+import { cookies } from "next/headers";
+
+const API_URL = process.env.API_INTERNAL_URL || "http://localhost:8080";
 
 type Series = {
   id: string;
@@ -27,7 +31,12 @@ type User = {
 };
 
 async function fetchJson(path: string) {
-  const res = await fetch(`${API_URL}${path}`, { cache: "no-store", credentials: "include" });
+  const cookieStore = await cookies();
+  const cookieHeader = cookieStore.toString();
+  const res = await fetch(`${API_URL}${path}`, {
+    cache: "no-store",
+    headers: { cookie: cookieHeader },
+  });
   if (!res.ok) return [];
   return res.json();
 }

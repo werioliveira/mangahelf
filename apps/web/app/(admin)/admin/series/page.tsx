@@ -3,10 +3,10 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  API_URL, Badge, Btn, Empty, Icon, Modal, PageHeader, Panel, SearchBox, Segmented, Spinner, Th,
-  errMsg, fmtDate, inputCls, useToast, type Tone,
+  API_URL, Badge, Btn, Empty, Icon, Modal, PageHeader, Panel, SearchBox, Spinner, Th,
+  errMsg, fmtDate, useToast, type Tone,
 } from "../_components/ui";
-import { SeriesForm, type Series, type SeriesFormValues } from "../_components/SeriesForm";
+import type { Series } from "../_components/SeriesForm";
 
 const ACCESS: Record<string, { label: string; tone: Tone }> = {
   public: { label: "Público", tone: "green" },
@@ -20,10 +20,12 @@ const STATUS: Record<string, { label: string; tone: Tone }> = {
   cancelled: { label: "Cancelado", tone: "red" },
 };
 
-const TYPE: Record<string, { label: string }> = {
-  manga: { label: "Manga" },
-  manhwa: { label: "Manhwa" },
-  manhua: { label: "Manhua" },
+const TYPE: Record<string, string> = { manga: "Manga", manhwa: "Manhwa", manhua: "Manhua" };
+const PUBLICATION_STATUS: Record<string, { label: string; tone: Tone }> = {
+  draft: { label: "Rascunho", tone: "gray" },
+  scheduled: { label: "Agendado", tone: "amber" },
+  published: { label: "Publicado", tone: "green" },
+  removed: { label: "Removido", tone: "red" },
 };
 
 async function request(path: string, init?: RequestInit) {
@@ -31,6 +33,52 @@ async function request(path: string, init?: RequestInit) {
   if (!res.ok) throw new Error((await res.text()) || `Erro ${res.status}`);
   return res;
 }
+
+function FilterSelect({
+  label, value, onChange, options,
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  options: { value: string; label: string }[];
+}) {
+  return (
+    <label className="relative">
+      <span className="sr-only">{label}</span>
+      <select
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className={[
+          "h-10 appearance-none rounded-lg border bg-white/[0.03] pl-3 pr-9 text-sm outline-none transition-colors",
+          "focus:border-indigo-400/60 focus:ring-2 focus:ring-indigo-400/20",
+          value === "all"
+            ? "border-white/10 text-slate-400 hover:border-white/20"
+            : "border-indigo-400/40 text-slate-100",
+          "[&>option]:bg-slate-900 [&>option]:text-slate-100",
+        ].join(" ")}
+      >
+        {options.map((o) => (
+          <option key={o.value} value={o.value}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 20 20"
+        className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+      >
+        <path d="m5 8 5 5 5-5" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    </label>
+  );
+}
+
+const newBtnCls =
+  "inline-flex h-10 items-center gap-2 rounded-lg bg-indigo-500 px-4 text-sm font-medium text-white transition-colors hover:bg-indigo-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-300";
 
 export default function SeriesPage() {
   const [items, setItems] = useState<Series[]>([]);
@@ -41,7 +89,6 @@ export default function SeriesPage() {
   const [filterStatus, setFilterStatus] = useState("all");
   const [filterType, setFilterType] = useState("all");
 
-  const [modal, setModal] = useState<{ id: string | null } | null>(null);
   const [toDelete, setToDelete] = useState<Series | null>(null);
   const [busy, setBusy] = useState(false);
   const toast = useToast();
@@ -62,31 +109,17 @@ export default function SeriesPage() {
     load();
   }, [load]);
 
-  const openCreate = () => setModal({ id: null });
-  const openEdit = (s: Series) => setModal({ id: s.id });
-
-  const save = async (values: SeriesFormValues) => {
-    setBusy(true);
+  // Mensagem deixada pelo editor ao salvar (o toast do editor some na navegação).
+  useEffect(() => {
     try {
-      const headers = { "Content-Type": "application/json" };
-      if (modal?.id) {
-        await request(`/admin/series/${modal.id}`, { method: "PATCH", headers, body: JSON.stringify(values) });
-        setItems((p) => p.map((s) => (s.id === modal.id ? { ...s, ...values } : s)));
-        toast.show("Série atualizada.");
-      } else {
-        const res = await request("/admin/series", { method: "POST", headers, body: JSON.stringify(values) });
-        const created = (await res.json()) as Series;
-        setItems((p) => [created, ...p]);
-        toast.show("Série criada.");
+      const msg = sessionStorage.getItem("series-toast");
+      if (msg) {
+        sessionStorage.removeItem("series-toast");
+        toast.show(msg);
       }
-      setModal(null);
-    } catch (e) {
-      toast.show(errMsg(e, "Erro ao salvar série"), false);
-      throw e; // repassa para o form tratar (ex: erro de slug duplicado em campo)
-    } finally {
-      setBusy(false);
-    }
-  };
+    } catch {}
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const remove = async () => {
     if (!toDelete) return;
@@ -119,16 +152,20 @@ export default function SeriesPage() {
     });
   }, [items, query, filterAccess, filterStatus, filterType]);
 
-  const countAccess = (a: string) => items.filter((s) => s.access === a).length;
-  const countStatus = (s: string) => items.filter((x) => x.status === s).length;
-  const countType = (t: string) => items.filter((s) => s.type === t).length;
+  const hasFilters = query !== "" || filterAccess !== "all" || filterStatus !== "all" || filterType !== "all";
+  const clearFilters = () => {
+    setQuery("");
+    setFilterAccess("all");
+    setFilterStatus("all");
+    setFilterType("all");
+  };
 
   if (loading) return <Spinner label="Carregando séries…" />;
 
   const newBtn = (
-    <Btn onClick={openCreate}>
+    <Link href="/admin/series/new" className={newBtnCls}>
       <Icon name="plus" /> Nova série
-    </Btn>
+    </Link>
   );
 
   return (
@@ -145,37 +182,55 @@ export default function SeriesPage() {
         </div>
       )}
 
-      <div className="flex flex-wrap items-center gap-3">
-        <SearchBox value={query} onChange={setQuery} placeholder="Buscar por título, slug, autor ou título alternativo" />
-        <Segmented
+      {/* Barra de filtros: uma linha só, em vez de três grupos de botões */}
+      <div className="flex flex-wrap items-center gap-2.5">
+        <div className="min-w-[260px] flex-1 sm:max-w-md">
+          <SearchBox value={query} onChange={setQuery} placeholder="Buscar por título, slug ou autor" />
+        </div>
+        <FilterSelect
+          label="Tipo"
           value={filterType}
           onChange={setFilterType}
           options={[
-            { value: "all", label: "Todos", count: items.length },
-            { value: "manga", label: "Manga", count: countType("manga") },
-            { value: "manhwa", label: "Manhwa", count: countType("manhwa") },
-            { value: "manhua", label: "Manhua", count: countType("manhua") },
+            { value: "all", label: "Todos os tipos" },
+            { value: "manga", label: "Manga" },
+            { value: "manhwa", label: "Manhwa" },
+            { value: "manhua", label: "Manhua" },
           ]}
         />
-        <Segmented
-          value={filterAccess}
-          onChange={setFilterAccess}
-          options={[
-            { value: "all", label: "Acesso: todos" },
-            { value: "public", label: "Públicos", count: countAccess("public") },
-            { value: "vip_only", label: "VIP", count: countAccess("vip_only") },
-          ]}
-        />
-        <Segmented
+        <FilterSelect
+          label="Status"
           value={filterStatus}
           onChange={setFilterStatus}
           options={[
-            { value: "all", label: "Status: todos" },
-            { value: "ongoing", label: "Em curso", count: countStatus("ongoing") },
-            { value: "hiatus", label: "Hiato", count: countStatus("hiatus") },
-            { value: "completed", label: "Completo", count: countStatus("completed") },
+            { value: "all", label: "Todos os status" },
+            { value: "ongoing", label: "Em curso" },
+            { value: "hiatus", label: "Hiato" },
+            { value: "completed", label: "Completo" },
+            { value: "cancelled", label: "Cancelado" },
           ]}
         />
+        <FilterSelect
+          label="Acesso"
+          value={filterAccess}
+          onChange={setFilterAccess}
+          options={[
+            { value: "all", label: "Todo acesso" },
+            { value: "public", label: "Público" },
+            { value: "vip_only", label: "VIP" },
+          ]}
+        />
+        {hasFilters && (
+          <button
+            onClick={clearFilters}
+            className="h-10 rounded-lg px-3 text-sm text-slate-400 transition-colors hover:bg-white/5 hover:text-white"
+          >
+            Limpar filtros
+          </button>
+        )}
+        <p className="ml-auto text-sm text-slate-500" aria-live="polite">
+          {visible.length === items.length ? `${items.length} séries` : `${visible.length} de ${items.length}`}
+        </p>
       </div>
 
       <Panel>
@@ -186,7 +241,7 @@ export default function SeriesPage() {
             text={
               items.length === 0
                 ? "Crie a primeira série para começar a publicar capítulos."
-                : "Tente outro termo ou remova o filtro."
+                : "Tente outro termo ou limpe os filtros."
             }
             action={items.length === 0 ? newBtn : undefined}
           />
@@ -207,13 +262,16 @@ export default function SeriesPage() {
               <tbody className="divide-y divide-white/5">
                 {visible.map((s) => {
                   const a = ACCESS[s.access] ?? { label: s.access, tone: "gray" as Tone };
-                  const st = STATUS[s.status] ?? { label: s.status, tone: "gray" as Tone };
-                  const t = TYPE[s.type] ?? { label: s.type };
+                   const st = PUBLICATION_STATUS[s.publication_status] ?? { label: s.publication_status, tone: "gray" as Tone };
                   return (
                     <tr key={s.id} className="group transition-colors hover:bg-white/[0.03]">
-                      <td className="max-w-md px-5 py-4">
-                        <div className="flex items-center gap-3">
-                          <div className="relative h-16 w-11 shrink-0 overflow-hidden rounded-md bg-gradient-to-br from-indigo-500/30 to-sky-400/20">
+                      <td className="max-w-md px-5 py-3.5">
+                        {/* A célula inteira leva ao editor: não precisa mirar no ícone */}
+                        <Link
+                          href={`/admin/series/${s.id}`}
+                          className="flex items-center gap-3 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/60"
+                        >
+                          <div className="relative h-16 w-11 shrink-0 overflow-hidden rounded-md bg-gradient-to-br from-indigo-500/30 to-sky-400/20 ring-1 ring-white/10">
                             {s.cover_url ? (
                               // eslint-disable-next-line @next/next/no-img-element
                               <img
@@ -229,7 +287,9 @@ export default function SeriesPage() {
                             )}
                           </div>
                           <div className="min-w-0">
-                            <p className="truncate font-medium text-slate-100">{s.title}</p>
+                            <p className="truncate font-medium text-slate-100 transition-colors group-hover:text-indigo-200">
+                              {s.title}
+                            </p>
                             <p className="truncate font-mono text-xs text-slate-500">/{s.slug}</p>
                             {s.alt_titles && s.alt_titles.length > 0 && (
                               <p className="mt-0.5 line-clamp-1 text-xs text-slate-500">
@@ -238,38 +298,45 @@ export default function SeriesPage() {
                               </p>
                             )}
                           </div>
-                        </div>
+                        </Link>
                       </td>
-                      <td className="px-5 py-4 text-slate-400">{t.label}</td>
-                      <td className="px-5 py-4">
+                      <td className="px-5 py-3.5 text-slate-400">{TYPE[s.type] ?? s.type}</td>
+                      <td className="px-5 py-3.5">
                         <Badge tone={st.tone}>{st.label}</Badge>
                       </td>
-                      <td className="px-5 py-4">
+                      <td className="px-5 py-3.5">
                         <Link
                           href={`/admin/chapters?series=${s.id}`}
-                          className="inline-flex items-center gap-1.5 text-slate-300 hover:text-indigo-300"
+                          className="inline-flex items-center gap-1.5 text-slate-300 transition-colors hover:text-indigo-300"
                         >
                           <Icon name="layers" className="h-3.5 w-3.5" />
                           {s.chapter_count}
                         </Link>
                       </td>
-                      <td className="px-5 py-4">
+                      <td className="px-5 py-3.5">
                         <Badge tone={a.tone}>{a.label}</Badge>
                       </td>
-                      <td className="px-5 py-4 text-slate-500">{fmtDate(s.created_at)}</td>
-                      <td className="px-5 py-4">
+                      <td className="px-5 py-3.5 text-slate-500">{fmtDate(s.created_at)}</td>
+                      <td className="px-5 py-3.5">
                         <div className="flex justify-end gap-1">
-                          <button
-                            onClick={() => openEdit(s)}
+                          <Link
+                            href={`/admin/series/${s.id}/upload`}
+                            aria-label={`Enviar capítulos de ${s.title}`}
+                            className="rounded-lg p-2 text-slate-400 transition-colors hover:bg-white/5 hover:text-white"
+                          >
+                            <Icon name="book" />
+                          </Link>
+                          <Link
+                            href={`/admin/series/${s.id}`}
                             aria-label={`Editar ${s.title}`}
-                            className="rounded-lg p-2 text-slate-400 hover:bg-white/5 hover:text-white"
+                            className="rounded-lg p-2 text-slate-400 transition-colors hover:bg-white/5 hover:text-white"
                           >
                             <Icon name="edit" />
-                          </button>
+                          </Link>
                           <button
                             onClick={() => setToDelete(s)}
                             aria-label={`Excluir ${s.title}`}
-                            className="rounded-lg p-2 text-slate-400 hover:bg-red-500/10 hover:text-red-300"
+                            className="rounded-lg p-2 text-slate-400 transition-colors hover:bg-red-500/10 hover:text-red-300"
                           >
                             <Icon name="trash" />
                           </button>
@@ -284,16 +351,7 @@ export default function SeriesPage() {
         )}
       </Panel>
 
-      {modal && (
-        <SeriesForm
-          mode={modal.id ? "edit" : "create"}
-          series={modal.id ? items.find((s) => s.id === modal.id) ?? null : null}
-          onClose={() => setModal(null)}
-          onSubmit={save}
-          busy={busy}
-        />
-      )}
-
+      {/* Modal só para confirmação de exclusão, que é onde ele faz sentido */}
       {toDelete && (
         <Modal
           title="Excluir série"

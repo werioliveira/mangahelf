@@ -23,6 +23,7 @@ export type Series = {
   access: "public" | "vip_only";
   type: "manga" | "manhwa" | "manhua";
   status: "ongoing" | "hiatus" | "completed" | "cancelled";
+  publication_status: "draft" | "scheduled" | "published" | "removed";
   demography: "shounen" | "shoujo" | "seinen" | "josei" | "unspecified";
   original_language: "ja" | "ko" | "zh" | "en" | "other";
   release_year: number | null;
@@ -93,6 +94,7 @@ const EMPTY: SeriesFormValues = {
   access: "public",
   type: "manga",
   status: "ongoing",
+  publication_status: "draft",
   demography: "unspecified",
   original_language: "ja",
   release_year: null,
