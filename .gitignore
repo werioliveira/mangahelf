@@ -7,6 +7,11 @@
 /data
 /data/**
 
+# Binários compilados e saídas de runtime
+/bin/
+apps/web/public/covers/*.jfif
+apps/web/public/covers/*.jpg
+
 # Arquivos temporários de teste/debug
 _test_insert.sql
 *.test.sql

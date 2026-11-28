@@ -1,6 +1,38 @@
 # Changelog — MangaShelf
 
 ## Unreleased
+### Adicionado
+- Pipeline de upload de capítulos (Go + Next.js) seguindo `docs/Plano de implementação upload de capítulos com travas de teste.md`:
+  - Migrações `0015`–`0020` (auth hardening, FK de grupos, pipeline de upload, estados do worker, warning de item, `upload_state`)
+  - `internal/uploadstate`: máquina de estados `ItemState`/`ChapterState` com `CanTransition`/`Transition`
+  - `internal/services/upload.go` + `upload_process.go`: upload multipart sem bytes em memória, extração de ZIP em streaming, deduplicação, detecção de número do capítulo
+  - `internal/queue` (Asynq/Redis) + `cmd/worker`: processamento assíncrono de itens, reaper de jobs órfãos (`internal/reaper`)
+  - `internal/realtime`: SSE (snapshot + `Last-Event-ID` + fallback polling) para atualização da tela de revisão
+  - `internal/observability`: métricas Prometheus
+  - Rotas HTTP: `internal/adapters/httpapi/upload.go`, `chapters.go` (reordenar páginas, renumerar), `publish.go` (publicar/despublicar transacional, invalidação de cache, deleção de objetos)
+  - Frontend: `apps/web/lib/upload.ts`, páginas `admin/series/[id]/upload` (drag-and-drop, fila de arquivos) e `admin/series/[id]/review` (revisão, reordenação DnD, edição de número/título, publicação)
+  - Feature flag `UPLOAD_PIPELINE_ENABLED` (API 503 + worker pausa) e `docs/GO_LIVE.md`, `docs/RUNBOOK.md`, `docs/storage.md`
+  - `cmd/reaper` + `internal/reaper`, `scripts/run-load-test.ps1`, `scripts/load_test.md`, `testdata/` e geradores
+- Módulo de autenticação reforçado: passkeys/WebAuthn (`internal/auth/passkey.go`, `webauthn.go` renomeado), reautenticação (`reauth.go`), recovery codes (`recovery.go`), remoção do `internal/auth/http.go` obsoleto
+- Componentes frontend: `Countdown`, `ProfileDropdown`, `SeriesCover`, `reauth-modal`, `recovery-codes-display`; páginas `account/`, `auth/logout/`, `auth/passkey/`, `setup/`, `admin/audit/`, `admin/roles/`
+- `Th` (ui.tsx) passa a aceitar `className` opcional (usado nas tabelas de upload/revisão)
+
+### Atualizado
+- Admin séries: exibe `publication_status` (rascunho/agendado/publicado/removido) em vez de `status` na listagem; campo adicionado ao `SeriesAdmin` e query
+- Upload de capa: `CoverUploader` integrado à página de edição de série (`cover_storage_key` no Form); CSRF token pré-buscado em `client-layout.tsx` para presign sem 403
+- Frontend: guards de `src` vazio em `HeroCarousel` e `RankRow` para evitar warnings de imagem
+- Admin séries: `Series` type import corrigido na página de edição
+
+### Corrigido
+- Review de capítulos (`admin/series/[id]/review`): bloco de detalhe reescrito (JSX balanceado) — build `next build` volta a passar (27 páginas)
+- `Th` em `_components/ui.tsx`: aceita `className` (corrige type error em `upload/page.tsx`)
+- Worker: `getRedisAddr` usa `REDIS_ADDR` (não `S3_ENDPOINT`) em `cmd/api` e `cmd/worker`
+- Fila: `Enqueue`/`EnqueueIngestItem` usam queue `ingest` e type `ingest_item` corretamente
+- Review: polling de 3s quando lista vazia ou capítulo `processing`
+- Extração do número do capítulo prioriza o nome do arquivo enviado (`.cbz/.zip`); nomes internos das imagens só como fallback
+- Migração `runMigrations` genérica (aplica qualquer `migrations/*` com `up.sql`); `0020` normaliza `status='pending'`→`'uploading'`
+- Casts `::int` para `chapters.number` (numeric) em `chapter.go` e `admin.go`
+
 ### Segurança
 - Login: recusa autenticação por senha quando `password_hash` é NULL (contas apenas OIDC/social); qualquer senha deixava entrar
 - Login: erro genérico "email ou senha invalidos" para contas inativas/não verificadas (evita enumeração de e-mails/status)

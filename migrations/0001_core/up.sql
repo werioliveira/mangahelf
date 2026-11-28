@@ -25,8 +25,6 @@ CREATE TABLE users (
     status            text NOT NULL DEFAULT 'active' CHECK (status IN ('active','suspended','banned','pending_deletion')),
     oauth_provider    text,
     oauth_provider_id text,
-    failed_login_attempts int NOT NULL DEFAULT 0,
-    locked_until      timestamptz,
     last_login_at     timestamptz,
     created_at        timestamptz NOT NULL DEFAULT now(),
     updated_at        timestamptz NOT NULL DEFAULT now()
@@ -374,11 +372,11 @@ INSERT INTO roles (name, position, system) VALUES ('user', 4, false) ON CONFLICT
 -- Seed: permissions padrao
 INSERT INTO permissions (key, desc_text, scopes, requires_mfa) VALUES ('series.manage', 'Criar, editar e excluir series', ARRAY['global','group'], false) ON CONFLICT (key) DO NOTHING;
 INSERT INTO permissions (key, desc_text, scopes, requires_mfa) VALUES ('series.view', 'Visualizar series', ARRAY['global','group'], false) ON CONFLICT (key) DO NOTHING;
-INSERT INTO permissions (key, desc_text, scopes, requires_mfa) VALUES ('chapters.manage', 'Criar, editar e excluir capitulos', ARRAY['global','group'], false) ON CONFLICT (key) DO NOTHING;
-INSERT INTO permissions (key, desc_text, scopes, requires_mfa) VALUES ('chapters.publish', 'Publicar capitulos', ARRAY['global','group'], false) ON CONFLICT (key) DO NOTHING;
-INSERT INTO permissions (key, desc_text, scopes, requires_mfa) VALUES ('chapters.view', 'Visualizar capitulos', ARRAY['global','group'], false) ON CONFLICT (key) DO NOTHING;
-INSERT INTO permissions (key, desc_text, scopes, requires_mfa) VALUES ('users.manage', 'Criar, editar e excluir usuarios', ARRAY['global'], true) ON CONFLICT (key) DO NOTHING;
-INSERT INTO permissions (key, desc_text, scopes, requires_mfa) VALUES ('users.view', 'Visualizar usuarios', ARRAY['global'], false) ON CONFLICT (key) DO NOTHING;
+INSERT INTO permissions (key, desc_text, scopes, requires_mfa) VALUES ('chapter.manage', 'Criar, editar e excluir capitulos', ARRAY['global','group'], false) ON CONFLICT (key) DO NOTHING;
+INSERT INTO permissions (key, desc_text, scopes, requires_mfa) VALUES ('chapter.publish', 'Publicar capitulos', ARRAY['global','group'], false) ON CONFLICT (key) DO NOTHING;
+INSERT INTO permissions (key, desc_text, scopes, requires_mfa) VALUES ('chapter.view', 'Visualizar capitulos', ARRAY['global','group'], false) ON CONFLICT (key) DO NOTHING;
+INSERT INTO permissions (key, desc_text, scopes, requires_mfa) VALUES ('user.manage', 'Criar, editar e excluir usuarios', ARRAY['global'], true) ON CONFLICT (key) DO NOTHING;
+INSERT INTO permissions (key, desc_text, scopes, requires_mfa) VALUES ('user.view', 'Visualizar usuarios', ARRAY['global'], false) ON CONFLICT (key) DO NOTHING;
 INSERT INTO permissions (key, desc_text, scopes, requires_mfa) VALUES ('vip.manage', 'Gerenciar assinaturas VIP', ARRAY['global'], true) ON CONFLICT (key) DO NOTHING;
 INSERT INTO permissions (key, desc_text, scopes, requires_mfa) VALUES ('vip.view', 'Visualizar assinaturas VIP', ARRAY['global'], false) ON CONFLICT (key) DO NOTHING;
 INSERT INTO permissions (key, desc_text, scopes, requires_mfa) VALUES ('settings.manage', 'Gerenciar configuracoes do sistema', ARRAY['global'], true) ON CONFLICT (key) DO NOTHING;
@@ -399,31 +397,20 @@ ON CONFLICT (role_id, permission_key) DO NOTHING;
 -- Seed: role_permissions (editor)
 INSERT INTO role_permissions (role_id, permission_key)
 SELECT r.id, p.key FROM roles r, permissions p
-WHERE r.name = 'editor' AND p.key IN ('series.manage','series.view','chapters.manage','chapters.publish','chapters.view','media.upload','media.manage')
+WHERE r.name = 'editor' AND p.key IN ('series.manage','series.view','chapter.manage','chapter.publish','chapter.view','media.upload','media.manage')
 ON CONFLICT (role_id, permission_key) DO NOTHING;
 
 -- Seed: role_permissions (moderator)
 INSERT INTO role_permissions (role_id, permission_key)
 SELECT r.id, p.key FROM roles r, permissions p
-WHERE r.name = 'moderator' AND p.key IN ('chapters.manage','chapters.publish','chapters.view','vip.manage','vip.view','media.upload','media.manage')
+WHERE r.name = 'moderator' AND p.key IN ('chapter.manage','chapter.publish','chapter.view','vip.manage','vip.view','media.upload','media.manage')
 ON CONFLICT (role_id, permission_key) DO NOTHING;
 
 -- Seed: role_permissions (user)
 INSERT INTO role_permissions (role_id, permission_key)
 SELECT r.id, p.key FROM roles r, permissions p
-WHERE r.name = 'user' AND p.key IN ('series.view','chapters.view','vip.view','search.view')
+WHERE r.name = 'user' AND p.key IN ('series.view','chapter.view','vip.view','search.view')
 ON CONFLICT (role_id, permission_key) DO NOTHING;
-
--- Admin user (password: admin123)
-INSERT INTO users (email, username, name, password_hash, status) VALUES
-    ('admin@mangashelf.local', 'admin', 'Administrador', '$argon2id$v=19$m=32768,t=3,p=4$o8HMQkx420H4rpNPT5YPtA$GyAKTAH9tbvjzuIbbnczyc8QK4txMhCBMXb5NpupTnc', 'active')
-ON CONFLICT (email) DO NOTHING;
-
--- Assign admin role to admin user
-INSERT INTO user_roles (user_id, role_id)
-SELECT u.id, r.id FROM users u, roles r
-WHERE u.email = 'admin@mangashelf.local' AND r.name = 'admin'
-ON CONFLICT (user_id, role_id) DO NOTHING;
 
 DROP VIEW IF EXISTS v_series_admin;
 CREATE VIEW v_series_admin AS

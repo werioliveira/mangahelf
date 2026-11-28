@@ -19,7 +19,7 @@ services:
 
   redis:
     image: redis:7-alpine
-    profiles: ["redis"]
+    profiles: ["redis", "worker"]
     ports: ["6379:6379"]
 
   imgproxy:
@@ -33,12 +33,74 @@ services:
       IMGPROXY_SEND_CORS_HEADER: "true"
 
   # Storage S3-compatível (SeaweedFS). Em produção use R2, B2, Garage ou SeaweedFS.
-  seaweedfs:
+  # Apenas o gateway S3 (9000) é exposto ao host; master e volume ficam internos.
+  seaweed-master:
     image: chrislusf/seaweedfs:latest
     profiles: ["s3"]
-    ports: ["9000:8333", "8081:8080"]
-    command: "server -s3 -s3.port=8333 -cors.allowed-origins=http://localhost:3000"
-    volumes: ["seaweed_data:/data"]
+    command: >-
+      weed master -ip=0.0.0.0 -ip.bind=0.0.0.0 -port=9333
+      -volumeSizeLimitMB=256 -defaultReplication=001
+    volumes: ["seaweed_master:/data"]
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "9333"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+  seaweed-volume:
+    image: chrislusf/seaweedfs:latest
+    profiles: ["s3"]
+    command: >-
+      weed volume -ip=0.0.0.0 -ip.bind=0.0.0.0 -port=8080
+      -mserver=seaweed-master:9333 -dir=/data -max=8
+    volumes: ["seaweed_volume:/data"]
+    depends_on:
+      seaweed-master:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "8080"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+  seaweed-filer:
+    image: chrislusf/seaweedfs:latest
+    profiles: ["s3"]
+    command: >-
+      weed filer -ip=0.0.0.0 -ip.bind=0.0.0.0 -port=8888
+      -master=seaweed-master:9333
+    volumes: ["seaweed_filer:/data"]
+    depends_on:
+      seaweed-master:
+        condition: service_healthy
+      seaweed-volume:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "8888"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+  seaweed-s3:
+    image: chrislusf/seaweedfs:latest
+    profiles: ["s3"]
+    command: >-
+      weed s3 -ip=0.0.0.0 -ip.bind=0.0.0.0 -port=8333
+      -filer=seaweed-filer:8888
+      -cors.allowed-origins=http://localhost:3000,http://localhost:8080
+    ports: ["9000:8333"]
+    depends_on:
+      seaweed-filer:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "8333"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
 
   api:
     build:
@@ -61,13 +123,18 @@ services:
       - S3_SECRET_KEY
       - S3_FORCE_PATH_STYLE
       - S3_PUBLIC_BASE_URL
+      - UPLOAD_PIPELINE_ENABLED
     ports: ["8080:8080"]
 
   worker:
     build:
       context: ..
       dockerfile: deploy/Dockerfile.worker
-    depends_on: [postgres]
+    depends_on:
+      postgres:
+        condition: service_started
+      redis:
+        condition: service_started
     environment:
       - DATABASE_URL
       - STORAGE_DRIVER
@@ -79,8 +146,20 @@ services:
       - S3_ACCESS_KEY
       - S3_SECRET_KEY
       - S3_FORCE_PATH_STYLE
+      - CACHE_DRIVER=redis
+      - UPLOAD_PIPELINE_ENABLED
+    deploy:
+      resources:
+        limits:
+          cpus: '1.5'
+          memory: 512M
+        reservations:
+          cpus: '0.5'
+          memory: 256M
 
 volumes:
   pgdata:
   meilisearch_data:
-  seaweed_data:
+  seaweed_master:
+  seaweed_volume:
+  seaweed_filer:

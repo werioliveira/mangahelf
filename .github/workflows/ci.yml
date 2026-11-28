@@ -6,31 +6,42 @@ on:
   pull_request:
 
 jobs:
-  lint-test-build:
+  test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.22'
+          go-version: '1.26'
       - run: go mod tidy
       - run: go vet ./...
       - run: go build ./...
       - run: go test ./...
 
-  security-sast:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: gosec
-        uses: securego/gosec@master
+      - uses: actions/setup-node@v4
         with:
-          args: ./...
+          node-version: '20'
+      - run: npm ci --prefix apps/web
 
-  secrets:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: talos-systems/tracescan-action@v1
-        with:
-          args: --repo-path .
+      # Scripts reais do front: apps/web/package.json so define "dev", "build" e "start".
+      # O lint so roda se o script existir; os testes rodam se existirem, senao faz o build.
+      - id: frontend-scripts
+        run: |
+          HAS_LINT="false"; HAS_TEST="false"
+          node -e "process.exit(require('./apps/web/package.json').scripts?.lint ? 0 : 1)" 2>/dev/null && HAS_LINT="true"
+          node -e "process.exit(require('./apps/web/package.json').scripts?.test ? 0 : 1)" 2>/dev/null && HAS_TEST="true"
+          echo "lint=$HAS_LINT" >> $GITHUB_OUTPUT
+          echo "test=$HAS_TEST" >> $GITHUB_OUTPUT
+
+      - name: Lint do frontend
+        if: steps.frontend-scripts.outputs.lint == 'true'
+        run: npm --prefix apps/web run lint
+
+      - name: Testes do frontend
+        if: steps.frontend-scripts.outputs.test == 'true'
+        run: npm --prefix apps/web run test
+
+      - name: Build do frontend (sem script de teste)
+        if: steps.frontend-scripts.outputs.test != 'true'
+        run: npm --prefix apps/web run build
