@@ -7,14 +7,16 @@ export function CoverCard({ series, rank }: { series: Series; rank?: number }) {
     <div className="group flex-shrink-0 w-[140px] md:w-[160px]">
       <Link className="block" href={`/manga/${series.slug}`}>
         <div className="relative">
-          <div className="relative w-full aspect-[3/4] rounded-xl overflow-hidden shadow-lg shadow-black/30 ring-1 ring-white/5 group-hover:ring-primary/30 transition-all duration-300 group-hover:shadow-primary/15">
-            <Image
-              src={series.cover}
-              alt={series.title}
-              fill
-              sizes="160px"
-              className="object-cover group-hover:scale-105 transition-transform duration-500"
-            />
+          <div className="relative w-full aspect-[3/4] rounded-xl overflow-hidden shadow-lg shadow-black/30 ring-1 ring-white/5 group-hover:ring-primary/30 transition-all duration-300 group-hover:shadow-primary/15 bg-card">
+            {series.cover ? (
+              <Image
+                src={series.cover}
+                alt={series.title}
+                fill
+                sizes="160px"
+                className="object-cover group-hover:scale-105 transition-transform duration-500"
+              />
+            ) : null}
             <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent" />
             {rank != null && (
               <div className="absolute -bottom-2 -left-2 z-10">

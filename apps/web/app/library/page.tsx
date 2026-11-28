@@ -19,7 +19,7 @@ function mapApiToData(s: ApiSeries): Series {
     type: (s.type as Series["type"]) ?? "Manga",
     genres: [],
     rating: 4.5,
-    chapters: 0,
+    chapters: s.chapter_count ?? 0,
     cover: s.cover_storage_key ? `http://localhost:8081/insecure/plain/s3://mangashelf/${s.cover_storage_key}` : "",
     views: "—",
   };

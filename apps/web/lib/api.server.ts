@@ -1,5 +1,6 @@
-export const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080";
-export const IMGPROXY_URL = process.env.NEXT_PUBLIC_IMGPROXY_URL || "http://localhost:8081";
+export const API_URL = process.env.NEXT_PUBLIC_API_URL || "/api";
+export const API_INTERNAL_URL = process.env.API_INTERNAL_URL || "http://localhost:8080";
+export const IMGPROXY_URL = process.env.IMGPROXY_BASE_URL || "http://localhost:8081";
 
 export function coverUrl(storageKey: string | null | undefined): string | null {
   if (!storageKey) return null;
@@ -13,6 +14,7 @@ export type Chapter = {
   title: string;
   state: string;
   access: string;
+  public_at: string | null;
   created_at: string;
 };
 
@@ -74,6 +76,7 @@ export type Series = {
   public_at: string | null;
   cover_storage_key: string | null;
   group_id: string | null;
+  chapter_count: number;
   created_at: string;
   updated_at: string;
 };
@@ -85,7 +88,9 @@ export type ThemeSettings = {
 };
 
 async function fetchAuthServer(url: string, options: RequestInit = {}): Promise<Response> {
-  const res = await fetch(`${API_URL}${url}`, { ...options, credentials: "include" });
+  const headers = new Headers(options.headers);
+  if (url.startsWith("/admin/")) headers.set("X-MS-Admin", "1");
+  const res = await fetch(`${API_INTERNAL_URL}${url}`, { ...options, headers, credentials: "include" });
   return res;
 }
 

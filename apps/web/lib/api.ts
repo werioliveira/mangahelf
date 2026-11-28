@@ -1,6 +1,7 @@
 "use client";
 
 import useSWR from "swr";
+import { ensureCsrfToken } from "../app/(admin)/admin/_components/ui";
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL || "/api";
 export const IMGPROXY_URL = process.env.NEXT_PUBLIC_IMGPROXY_URL || "http://localhost:8081";
@@ -27,6 +28,45 @@ export type Page = {
   height: number;
   storage_key: string;
 };
+
+// ---------------------------------------------------------------------------
+// Revisão de capítulos (Etapa 7) — contrato /admin/series/{id}/chapters
+// ---------------------------------------------------------------------------
+
+export type ReviewPage = {
+  page_id: string;
+  position: number;
+  width: number;
+  height: number;
+  storage_key: string;
+  thumb_url: string;
+  url: string;
+};
+
+export type ChapterReview = {
+  id: string;
+  series_id: string;
+  number: number;
+  title: string;
+  state: string;
+  access: string;
+  version: string;
+  page_count: number;
+  warnings: string[];
+  needs_attention: boolean;
+  pages: ReviewPage[];
+};
+
+export type PageOrderItem = { page_id: string; position: number };
+
+export async function getSeriesChapters(seriesId: string): Promise<ChapterReview[]> {
+  const res = await fetchAuth(`/admin/series/${seriesId}/chapters`);
+  if (!res.ok) {
+    throw new Error(`Falha ao buscar capítulos: ${res.status}`);
+  }
+  const data = (await res.json()) ?? [];
+  return data as ChapterReview[];
+}
 
 export type ChapterPagesResponse = Page[];
 
@@ -88,15 +128,33 @@ export type ThemeSettings = {
   accent: string;
 };
 
+export type MFAStatus = {
+  totp_enrolled: boolean;
+  totp_confirmed: boolean;
+  recovery_codes: number;
+  passkey_count: number;
+};
+
+export type UserMeResponse = {
+  user_id: string;
+  mfa?: MFAStatus;
+};
+
 // ---------------------------------------------------------------------------
 // Fetch com autenticação (client) — trata 401 redirecionando para login
 // ---------------------------------------------------------------------------
 
 async function fetchAuth(url: string, options: RequestInit = {}): Promise<Response> {
-  const res = await fetch(`${API_URL}${url}`, { ...options, credentials: "include" });
-  if (res.status === 401 && typeof window !== "undefined") {
-    window.location.href = "/auth/login";
+  const headers = new Headers(options.headers);
+  if (url.startsWith("/admin/")) headers.set("X-MS-Admin", "1");
+  const method = (options.method || "GET").toString().toUpperCase();
+  const isMutating =
+    method === "POST" || method === "PUT" || method === "PATCH" || method === "DELETE";
+  if (isMutating) {
+    const token = await ensureCsrfToken();
+    if (token) headers.set("X-CSRF-Token", token);
   }
+  const res = await fetch(`${API_URL}${url}`, { ...options, headers, credentials: "include" });
   return res;
 }
 
@@ -198,5 +256,29 @@ export function useChapterLookupAndPages(slug: string | null, number: number | n
     isLoading: chapterLoading || pagesLoading,
     isReady: !!chapter && (!!pages || chapter == null),
   };
+}
+
+export function useMFAStatus() {
+  return useSWR<MFAStatus | null>(
+    "/auth/mfa/status",
+    async (url: string) => {
+      const res = await fetchAuth(url);
+      if (!res.ok) return null;
+      return res.json();
+    },
+    { revalidateOnFocus: false, dedupingInterval: 60_000 },
+  );
+}
+
+export function useUserMe() {
+  return useSWR<UserMeResponse | null>(
+    "/auth/me",
+    async (url: string) => {
+      const res = await fetchAuth(url);
+      if (!res.ok) return null;
+      return res.json();
+    },
+    { revalidateOnFocus: false, dedupingInterval: 60_000 },
+  );
 }
 

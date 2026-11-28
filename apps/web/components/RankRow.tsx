@@ -14,8 +14,10 @@ export function RankRow({ series, rank }: { series: Series; rank: number }) {
       <span className={`font-heading text-lg font-black w-6 text-center ${rankColors[rank - 1] ?? "text-muted-foreground"}`}>
         {rank}
       </span>
-      <div className="w-10 h-14 rounded-md overflow-hidden flex-shrink-0 ring-1 ring-white/5">
-        <Image src={series.cover} alt={series.title} width={40} height={56} sizes="40px" className="object-cover" />
+      <div className="w-10 h-14 rounded-md overflow-hidden flex-shrink-0 ring-1 ring-white/5 bg-card">
+        {series.cover ? (
+          <Image src={series.cover} alt={series.title} width={40} height={56} sizes="40px" className="object-cover" />
+        ) : null}
       </div>
       <div className="flex-1 min-w-0">
         <h4 className="text-sm font-semibold text-foreground line-clamp-1 group-hover:text-primary transition-colors">

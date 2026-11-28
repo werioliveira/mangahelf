@@ -6,6 +6,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { SectionHeader, Divider } from "@/components/SectionHeader";
 import {
   lookupChapterPages,
+  lookupChapter,
   fetchSeriesBySlug,
   type Chapter,
   type Page,
@@ -31,10 +32,37 @@ export default async function ChapterPage({ params }: Props) {
 
   if (!Number.isInteger(num) || num < 1) notFound();
 
-  const data = await lookupChapterPages(slug, num, "full");
-  if (!data) notFound();
+  const data = await lookupChapterPages(slug, num, "full").catch(() => null);
+  if (!data) {
+    // Try to get chapter info to distinguish VIP vs early access
+    const ch = await lookupChapter(slug, num).catch(() => null);
+    if (ch?.access === "early" && ch?.public_at && new Date(ch.public_at) > new Date()) {
+      return (
+        <div className="max-w-3xl mx-auto px-4 py-12 text-center">
+          <h1 className="text-2xl font-bold text-foreground mb-3">Acesso Antecipado</h1>
+          <p className="text-muted-foreground mb-6">
+            Este capítulo estará disponível para todos em breve. Assinantes VIP podem ler agora.
+          </p>
+          <Link href="/vip" className="inline-block px-6 py-2 bg-primary text-white rounded-lg font-medium">
+            Ver planos VIP
+          </Link>
+        </div>
+      );
+    }
+    return (
+      <div className="max-w-3xl mx-auto px-4 py-12 text-center">
+        <h1 className="text-2xl font-bold text-foreground mb-3">Conteúdo VIP</h1>
+        <p className="text-muted-foreground mb-6">
+          Este capítulo é exclusivo para assinantes VIP. Adquira um plano para continuar lendo.
+        </p>
+        <Link href="/vip" className="inline-block px-6 py-2 bg-primary text-white rounded-lg font-medium">
+          Ver planos VIP
+        </Link>
+      </div>
+    );
+  }
 
-  const { chapter, pages } = data;
+  const { chapter, pages } = data!;
 
   return (
     <div className="max-w-3xl mx-auto px-4 py-6">
@@ -62,8 +90,19 @@ export default async function ChapterPage({ params }: Props) {
 
       <div className="space-y-4">
         {pages.map((p: Page) => (
-          <div key={p.number} className="relative w-full aspect-[2/3] rounded-xl overflow-hidden ring-1 ring-white/5 bg-card">
-            <Image src={p.url} alt={`Página ${p.number}`} fill sizes="(max-width: 768px) 100vw, 768px" className="object-cover" />
+          <div
+            key={p.number}
+            className="relative w-full rounded-xl overflow-hidden ring-1 ring-white/5 bg-card"
+            style={{ aspectRatio: p.width && p.height ? p.width / p.height : 2 / 3 }}
+          >
+            <Image
+              src={p.url}
+              alt={`Página ${p.number}`}
+              fill
+              sizes="(max-width: 768px) 100vw, 768px"
+              className="object-cover"
+              loading={p.number === 1 ? "eager" : "lazy"}
+            />
             <span className="absolute bottom-2 right-2 px-2 py-0.5 text-[10px] font-bold text-white bg-black/60 backdrop-blur-sm rounded-md">
               Página {p.number}
             </span>

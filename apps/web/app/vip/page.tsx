@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { cookies } from "next/headers";
 import { Crown, Check, Sparkles } from "lucide-react";
 import { btnPrimary } from "@/lib/ui";
 import { VipRedeemForm } from "@/components/vip/vip-redeem-form";
@@ -20,18 +21,20 @@ type VipStatus = {
 };
 
 async function fetchPlans(): Promise<Plan[]> {
-  const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "/api"}/vip/plans`, {
+  const cookieStore = await cookies();
+  const res = await fetch(`${process.env.API_INTERNAL_URL || "http://localhost:8080"}/vip/plans`, {
     cache: "no-store",
-    credentials: "include",
+    headers: { cookie: cookieStore.toString() },
   });
   if (!res.ok) return [];
   return res.json();
 }
 
 async function fetchMyVip(): Promise<VipStatus | null> {
-  const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "/api"}/vip/me`, {
+  const cookieStore = await cookies();
+  const res = await fetch(`${process.env.API_INTERNAL_URL || "http://localhost:8080"}/vip/me`, {
     cache: "no-store",
-    credentials: "include",
+    headers: { cookie: cookieStore.toString() },
   });
   if (!res.ok) return null;
   return res.json();
@@ -43,7 +46,8 @@ export const metadata: Metadata = {
 };
 
 export default async function VipPage() {
-  const [plans, myVip] = await Promise.all([fetchPlans(), fetchMyVip()]);
+  const [plansRaw, myVip] = await Promise.all([fetchPlans(), fetchMyVip()]);
+  const plans = plansRaw ?? [];
 
   const activePlan = myVip?.has_active_vip ? myVip.plan_name : null;
   const daysRemaining = myVip?.days_remaining ?? 0;

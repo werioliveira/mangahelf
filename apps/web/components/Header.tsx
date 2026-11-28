@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Search, Bell, User, Shield, Crown } from "lucide-react";
+import { ProfileDropdown } from "./ProfileDropdown";
 import { MobileMenu } from "./MobileMenu";
 
 const links = [
@@ -62,9 +63,7 @@ export function Header() {
             <button aria-label="Notificações" className={iconBtn}>
               <Bell className="w-4 h-4" />
             </button>
-            <Link href="/profile" aria-label="Perfil" className={iconBtn}>
-              <User className="w-4 h-4" />
-            </Link>
+            <ProfileDropdown />
             <Link
               href="/admin"
               className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 bg-secondary hover:bg-secondary/80 rounded-xl transition-all"

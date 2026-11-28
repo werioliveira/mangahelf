@@ -28,7 +28,9 @@ export function HeroCarousel({ items }: { items: Series[] }) {
       } z-0 opacity-40 hidden sm:block`}
     >
       <div className={`w-36 md:w-44 h-52 md:h-64 rounded-xl overflow-hidden shadow-2xl ${pos === "left" ? "-rotate-6" : "rotate-6"}`}>
-        <Image src={s.cover} alt="" fill sizes="176px" className="object-cover" />
+        {s.cover ? (
+          <Image src={s.cover} alt="" fill sizes="176px" className="object-cover" />
+        ) : null}
       </div>
     </div>
   );
@@ -41,15 +43,17 @@ export function HeroCarousel({ items }: { items: Series[] }) {
     >
       <div className="absolute inset-0 overflow-hidden">
         <div className="absolute inset-0">
-          <Image
-            key={current.slug}
-            src={current.cover}
-            alt=""
-            fill
-            priority
-            sizes="100vw"
-            className="object-cover blur-3xl scale-150 animate-fade-in"
-          />
+          {current.cover ? (
+            <Image
+              key={current.slug}
+              src={current.cover}
+              alt=""
+              fill
+              priority
+              sizes="100vw"
+              className="object-cover blur-2xl scale-110 opacity-40"
+            />
+          ) : null}
         </div>
         <div className="absolute inset-0 bg-gradient-to-t from-background via-background/60 to-background/40" />
       </div>
@@ -92,15 +96,17 @@ export function HeroCarousel({ items }: { items: Series[] }) {
             {sideCover(prev, "left")}
             <div className="relative z-10">
               <div className="relative w-52 md:w-64 lg:w-72 h-72 md:h-96 rounded-2xl overflow-hidden shadow-2xl shadow-primary/20 ring-1 ring-white/10">
-                <Image
-                  key={current.slug}
-                  src={current.cover}
-                  alt={current.title}
-                  fill
-                  priority
-                  sizes="(max-width: 768px) 208px, 288px"
-                  className="object-cover animate-fade-in"
-                />
+                {current.cover ? (
+                  <Image
+                    key={current.slug}
+                    src={current.cover}
+                    alt={current.title}
+                    fill
+                    priority
+                    sizes="(max-width: 768px) 208px, 288px"
+                    className="object-cover animate-fade-in"
+                  />
+                ) : null}
                 <div className="absolute inset-0 bg-gradient-to-t from-black/40 to-transparent" />
               </div>
               <div className="absolute -inset-4 bg-primary/10 rounded-3xl blur-2xl -z-10 animate-glow-pulse" />

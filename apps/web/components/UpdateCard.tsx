@@ -1,64 +1,157 @@
+"use client";
+
+import { useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { Star } from "lucide-react";
-import type { Series, Chapter } from "@/lib/data";
+import { Countdown } from "./Countdown";
 
-export function UpdateCard({ series, chapters }: { series: Series; chapters: Chapter[] }) {
+export interface ManhwaCardProps {
+  series: {
+    slug: string;
+    title: string;
+    cover: string;
+    type: string;
+    rating: number;
+  };
+  chapters: { number: number; ago: string; isNew: boolean; access?: string; publicAt?: string | null }[];
+}
+
+/** "há 5 min", "há 3 h", "há 2 dias" ou a data, se for mais antigo. */
+function formatWhen(value: string): string {
+  if (!value) return "Recentemente";
+  const d = new Date(value);
+  if (isNaN(d.getTime())) return "Recentemente";
+
+  const diff = Date.now() - d.getTime();
+  if (diff < 0) return "Recentemente";
+
+  const min = Math.floor(diff / 60_000);
+  if (min < 1) return "Agora mesmo";
+  if (min < 60) return `há ${min} min`;
+  const h = Math.floor(min / 60);
+  if (h < 24) return `há ${h} h`;
+  const days = Math.floor(h / 24);
+  if (days < 7) return `há ${days} ${days === 1 ? "dia" : "dias"}`;
+  return d.toLocaleDateString("pt-BR");
+}
+
+export function UpdateCard({ series, chapters }: ManhwaCardProps) {
+  const [coverFailed, setCoverFailed] = useState(false);
+  const list = (chapters ?? []).slice(0, 3);
+  const showCover = Boolean(series.cover) && !coverFailed;
+
   return (
-    <div className="group">
+    <article className="group/card flex h-full flex-col overflow-hidden rounded-lg border border-[#17263b] bg-[#080d16] transition-colors duration-200 hover:border-[rgba(56,189,248,0.4)]">
+      {/* ---------- Capa + título ---------- */}
       <Link
-        className="block bg-card hover:bg-secondary/50 border border-transparent hover:border-border/60 rounded-xl overflow-hidden transition-all duration-300"
         href={`/manga/${series.slug}`}
+        className="block outline-none focus-visible:ring-2 focus-visible:ring-[#38bdf8] focus-visible:ring-inset"
       >
-        <div className="relative w-full aspect-[2/3] overflow-hidden">
-          <Image
-            src={series.cover}
-            alt={series.title}
-            fill
-            sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, (max-width: 1280px) 25vw, 20vw"
-            className="object-cover group-hover:scale-105 transition-transform duration-500"
+        <div className="relative aspect-[3/4] w-full overflow-hidden bg-[#0b1424]">
+          {showCover ? (
+            <Image
+              src={series.cover}
+              alt={`Capa de ${series.title}`}
+              fill
+              sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, (max-width: 1280px) 25vw, 20vw"
+              className="object-cover transition-transform duration-700 ease-out group-hover/card:scale-[1.02]"
+              onError={() => setCoverFailed(true)}
+            />
+          ) : (
+            <div
+              aria-hidden="true"
+              className="absolute inset-0 grid place-items-center bg-gradient-to-br from-[#12304f] to-[#1b1d4a] text-5xl font-extrabold text-white/25"
+            >
+              {series.title.charAt(0)}
+            </div>
+          )}
+
+          <div
+            className="pointer-events-none absolute inset-0"
+            style={{
+              background:
+                "linear-gradient(to top, #080d16 0%, rgba(8,13,22,0.72) 38%, transparent 75%)",
+            }}
           />
-          <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/10 to-transparent" />
-          <span className="absolute top-2 left-2 px-2 py-0.5 text-[9px] font-black tracking-widest uppercase bg-primary/90 text-white rounded-md backdrop-blur-sm">
+
+          <span className="absolute left-2 top-2 rounded-md bg-[#2563eb] px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white">
             {series.type}
           </span>
-          <div className="absolute bottom-2 left-2 flex items-center gap-1 bg-black/60 backdrop-blur-sm rounded-md px-1.5 py-0.5">
-            <Star className="w-3 h-3 fill-accent text-accent" />
-            <span className="text-[10px] font-bold text-white">{series.rating}</span>
+
+          {list[0]?.isNew && (
+            <span className="absolute right-2 top-2 rounded-md bg-[#0284c7] px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white">
+              Novo
+            </span>
+          )}
+
+          <div className="absolute bottom-2 left-2 flex items-center gap-1 rounded-md border border-[rgba(56,189,248,0.2)] bg-[rgba(8,13,22,0.85)] px-1.5 py-0.5">
+            <Star className="h-3 w-3 fill-[#38bdf8] text-[#38bdf8]" />
+            <span className="text-[11px] font-bold text-[#e0f2fe]">
+              {Number(series.rating).toFixed(1)}
+            </span>
           </div>
         </div>
-        <div className="p-3 space-y-2.5">
-          <h3 className="text-sm font-bold text-foreground leading-tight line-clamp-2 group-hover:text-primary transition-colors">
+
+        <div className="px-4 pb-3 pt-4">
+          <h3 className="line-clamp-2 text-[17px] font-bold leading-snug text-[#e6f0ff] transition-colors group-hover/card:text-white">
             {series.title}
           </h3>
-          <div className="flex flex-col gap-1.5">
-            {chapters.map((c, i) => (
-              <div key={c.number} className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <span
-                    className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${
-                      i === 0 ? "bg-accent" : "bg-muted-foreground/30"
-                    }`}
-                  />
-                  <span
-                    className={`text-[11px] font-medium truncate ${
-                      i === 0 ? "text-foreground" : "text-muted-foreground"
-                    }`}
-                  >
-                    Capítulo {c.number}
-                  </span>
-                  {c.isNew && (
-                    <span className="flex-shrink-0 px-1.5 py-0.5 text-[9px] font-black bg-accent/20 text-accent border border-accent/30 rounded">
-                      NOVO
-                    </span>
-                  )}
-                </div>
-                <span className="text-[10px] text-muted-foreground/50 flex-shrink-0 whitespace-nowrap">{c.ago}</span>
-              </div>
-            ))}
-          </div>
         </div>
       </Link>
-    </div>
+
+      {/* ---------- Capítulos (cada um com hover próprio) ---------- */}
+      {list.length > 0 && (
+        <ul className="mt-auto flex flex-col gap-1.5 px-4 pb-4">
+          {list.map((c, i) => {
+            const latest = i === 0;
+
+            return (
+              <li key={c.number}>
+                <Link
+                  href={`/manga/${series.slug}/capitulos/${c.number}`}
+                  aria-label={`${series.title}, capítulo ${c.number}`}
+                  className={[
+                    "group/chap flex items-center justify-between gap-2 rounded-md border px-2.5 py-1.5",
+                    "outline-none transition-colors duration-150",
+                    "focus-visible:ring-2 focus-visible:ring-[#38bdf8]",
+                    latest
+                      ? "border-[rgba(56,189,248,0.35)] bg-[rgba(30,64,175,0.28)] hover:border-[rgba(56,189,248,0.5)] hover:bg-[rgba(30,64,175,0.4)]"
+                      : "border-transparent hover:border-[rgba(56,189,248,0.2)] hover:bg-[rgba(56,189,248,0.08)]",
+                  ].join(" ")}
+                >
+                  <span
+                    className={[
+                      "shrink-0 whitespace-nowrap text-[13px] transition-colors",
+                      latest
+                        ? "font-bold text-[#e0f2fe] group-hover/chap:text-white"
+                        : "text-[#64748b] group-hover/chap:text-[#e0f2fe]",
+                    ].join(" ")}
+                  >
+              Cap. {c.number}
+            </span>
+
+                  <span className="flex min-w-0 items-center gap-0.5">
+                    <span
+                      suppressHydrationWarning
+                      className={[
+                        "min-w-0 truncate text-right text-[12px] transition-colors",
+                        latest
+                          ? "text-[#7dd3fc] group-hover/chap:text-[#bae6fd]"
+                          : i === 1
+                          ? "text-[#38bdf8] group-hover/chap:text-[#7dd3fc]"
+                          : "text-[#475569] group-hover/chap:text-[#94a3b8]",
+                      ].join(" ")}
+                    >
+                      {c.access === "early" && c.publicAt && new Date(c.publicAt) > new Date() ? <Countdown to={c.publicAt} /> : c.ago}
+                    </span>
+                  </span>
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </article>
   );
 }
