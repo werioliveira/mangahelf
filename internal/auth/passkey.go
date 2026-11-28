@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/google/uuid"
 )
@@ -35,13 +36,13 @@ func NewWebAuthnService(cfg Config, q *Queries) (*WebAuthnService, error) {
 	return &WebAuthnService{wa: wa, q: q, cfg: cfg}, nil
 }
 
-func (s *WebAuthnService) BeginRegistration(ctx context.Context, userID uuid.UUID, username string) (webauthn.SessionData, error) {
+func (s *WebAuthnService) BeginRegistration(ctx context.Context, userID uuid.UUID, username string) (*protocol.CredentialCreation, webauthn.SessionData, error) {
 	user := &webauthnUser{id: userID, name: username}
-	_, sessionData, err := s.wa.BeginRegistration(user)
+	creation, sessionData, err := s.wa.BeginRegistration(user)
 	if err != nil {
-		return webauthn.SessionData{}, err
+		return nil, webauthn.SessionData{}, err
 	}
-	return *sessionData, nil
+	return creation, *sessionData, nil
 }
 
 func (s *WebAuthnService) FinishRegistration(ctx context.Context, userID uuid.UUID, sessionData webauthn.SessionData, r *http.Request) error {
@@ -60,12 +61,12 @@ func (s *WebAuthnService) FinishRegistration(ctx context.Context, userID uuid.UU
 	return err
 }
 
-func (s *WebAuthnService) BeginLogin(ctx context.Context) (webauthn.SessionData, error) {
-	_, sessionData, err := s.wa.BeginDiscoverableLogin()
+func (s *WebAuthnService) BeginLogin(ctx context.Context) (*protocol.CredentialAssertion, webauthn.SessionData, error) {
+	assertion, sessionData, err := s.wa.BeginDiscoverableLogin()
 	if err != nil {
-		return webauthn.SessionData{}, err
+		return nil, webauthn.SessionData{}, err
 	}
-	return *sessionData, nil
+	return assertion, *sessionData, nil
 }
 
 func (s *WebAuthnService) FinishLogin(ctx context.Context, sessionData webauthn.SessionData, r *http.Request) (uuid.UUID, error) {

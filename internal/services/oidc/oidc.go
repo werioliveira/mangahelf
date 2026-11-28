@@ -201,30 +201,53 @@ func (s *AuthService) FindOrCreateOIDCUser(ctx context.Context, provider string,
 		return nil, errors.New("e-mail não disponível no provedor")
 	}
 
-	var existingUserID string
+	// Vinculo de identidade externa: tabela external_identities (provider, subject) e,
+	// como fallback, e-mail do usuario local.
+	var userID string
 	err := s.db.QueryRowContext(ctx,
+		`SELECT user_id FROM external_identities WHERE provider = $1 AND subject = $2`,
+		provider, providerID,
+	).Scan(&userID)
+	if err == nil {
+		return s.authService.GetUserByID(ctx, userID)
+	}
+	if err != sql.ErrNoRows {
+		return nil, err
+	}
+
+	var existingUserID string
+	err = s.db.QueryRowContext(ctx,
 		"SELECT id FROM users WHERE email = $1",
 		email,
 	).Scan(&existingUserID)
-
 	if err == nil {
 		_, err = s.db.ExecContext(ctx,
-			`UPDATE users SET oauth_provider = $1, oauth_provider_id = $2, updated_at = now()
-			 WHERE id = $3`,
+			`INSERT INTO external_identities (provider, subject, user_id) VALUES ($1, $2, $3)
+			 ON CONFLICT (provider, subject) DO NOTHING`,
 			provider, providerID, existingUserID,
 		)
 		if err != nil {
 			return nil, err
 		}
+		_, _ = s.db.ExecContext(ctx,
+			`UPDATE users SET oauth_provider = $1, oauth_provider_id = $2, updated_at = now()
+			 WHERE id = $3`,
+			provider, providerID, existingUserID,
+		)
 		return s.authService.GetUserByID(ctx, existingUserID)
 	}
-
 	if err != sql.ErrNoRows {
 		return nil, err
 	}
 
-	userID, err := s.authService.CreateOIDCUser(ctx, email, name, provider, providerID)
+	userID, err = s.authService.CreateOIDCUser(ctx, email, name, provider, providerID)
 	if err != nil {
+		return nil, err
+	}
+	if _, err := s.db.ExecContext(ctx,
+		`INSERT INTO external_identities (provider, subject, user_id) VALUES ($1, $2, $3)`,
+		provider, providerID, userID,
+	); err != nil {
 		return nil, err
 	}
 

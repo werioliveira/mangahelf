@@ -57,7 +57,11 @@ func NewSessionManager(pool *pgxpool.Pool, cfg Config) *scs.SessionManager {
 	sm.Lifetime    = cfg.SessionAbsoluteTTL
 	sm.IdleTimeout = cfg.SessionIdleTTL
 
-	sm.Cookie.Name     = "ms_session"
+	if cfg.CookieSecure {
+		sm.Cookie.Name = "__Host-ms_session"
+	} else {
+		sm.Cookie.Name = "ms_session"
+	}
 	sm.Cookie.Path     = "/"
 	sm.Cookie.Secure   = cfg.CookieSecure
 	sm.Cookie.HttpOnly = true
@@ -67,10 +71,10 @@ func NewSessionManager(pool *pgxpool.Pool, cfg Config) *scs.SessionManager {
 }
 
 type hashedStore struct {
-	inner scs.Store
+	inner scs.CtxStore
 }
 
-func newHashedStore(s scs.Store) hashedStore {
+func newHashedStore(s scs.CtxStore) hashedStore {
 	return hashedStore{inner: s}
 }
 
@@ -79,16 +83,29 @@ func keyOf(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func (h hashedStore) FindCtx(ctx context.Context, token string) ([]byte, bool, error) {
+	return h.inner.FindCtx(ctx, keyOf(token))
+}
+
+func (h hashedStore) CommitCtx(ctx context.Context, token string, data []byte, expiry time.Time) error {
+	return h.inner.CommitCtx(ctx, keyOf(token), data, expiry)
+}
+
+func (h hashedStore) DeleteCtx(ctx context.Context, token string) error {
+	return h.inner.DeleteCtx(ctx, keyOf(token))
+}
+
+// Métodos sem ctx exigidos por scs.Store: delegam com context.Background().
 func (h hashedStore) Find(token string) ([]byte, bool, error) {
-	return h.inner.Find(keyOf(token))
+	return h.FindCtx(context.Background(), token)
 }
 
 func (h hashedStore) Commit(token string, data []byte, expiry time.Time) error {
-	return h.inner.Commit(keyOf(token), data, expiry)
+	return h.CommitCtx(context.Background(), token, data, expiry)
 }
 
 func (h hashedStore) Delete(token string) error {
-	return h.inner.Delete(keyOf(token))
+	return h.DeleteCtx(context.Background(), token)
 }
 
 func (s *SessionService) Establish(ctx context.Context, id Identity, ip netip.Addr, ua string) error {

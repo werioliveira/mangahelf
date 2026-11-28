@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
 	"net/netip"
 	"strings"
@@ -51,48 +52,70 @@ func (m *Middleware) Authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		sid := m.sm.GetString(ctx, "sid")
-		if sid == "" {
+		uid := m.sm.GetString(ctx, "uid")
+
+		if sid == "" && uid == "" {
 			next.ServeHTTP(w, r)
 			return
 		}
 
-		sidUUID, err := uuid.Parse(sid)
+		if sid != "" {
+			sidUUID, err := uuid.Parse(sid)
+			if err != nil {
+				m.sm.Destroy(ctx)
+				next.ServeHTTP(w, r)
+				return
+			}
+
+			row, err := m.q.SessionPrincipal(ctx, sidUUID)
+			switch {
+			case errors.Is(err, ErrSessionNotFound):
+				m.sm.Destroy(ctx)
+				next.ServeHTTP(w, r)
+				return
+		case err != nil:
+			log.Printf("SessionPrincipal error: %v", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+			}
+
+			if row.RevokedAt != nil || row.Status != "active" || sessionExpired(row, m.cfg) {
+				m.sm.Destroy(ctx)
+				next.ServeHTTP(w, r)
+				return
+			}
+
+			m.touchLastSeen(ctx, row)
+
+			var mfaAt *time.Time
+			if row.MFAAt != nil {
+				mfaAt = row.MFAAt
+			}
+
+			p := &Principal{
+				UserID:    row.UserID,
+				SessionID: row.SID,
+				Status:    row.Status,
+				AuthTime:  row.AuthTime,
+				MFAAt:     mfaAt,
+			}
+			next.ServeHTTP(w, r.WithContext(WithPrincipal(ctx, p)))
+			return
+		}
+
+		// Fallback: session has uid but no sid (legacy SaveSession path)
+		uidUUID, err := uuid.Parse(uid)
 		if err != nil {
 			m.sm.Destroy(ctx)
 			next.ServeHTTP(w, r)
 			return
 		}
-
-		row, err := m.q.SessionPrincipal(ctx, sidUUID)
-		switch {
-		case errors.Is(err, ErrSessionNotFound):
-			m.sm.Destroy(ctx)
-			next.ServeHTTP(w, r)
-			return
-		case err != nil:
-			http.Error(w, "internal error", http.StatusInternalServerError)
-			return
-		}
-
-		if row.RevokedAt != nil || row.Status != "active" || sessionExpired(row, m.cfg) {
-			m.sm.Destroy(ctx)
-			next.ServeHTTP(w, r)
-			return
-		}
-
-		m.touchLastSeen(ctx, row)
-
-		var mfaAt *time.Time
-		if row.MFAAt != nil {
-			mfaAt = row.MFAAt
-		}
-
 		p := &Principal{
-			UserID:    row.UserID,
-			SessionID: row.SID,
-			Status:    row.Status,
-			AuthTime:  row.AuthTime,
-			MFAAt:     mfaAt,
+			UserID:    uidUUID,
+			SessionID: uuid.Nil,
+			Status:    "active",
+			AuthTime:  time.Now().UTC(),
+			MFAAt:     nil,
 		}
 		next.ServeHTTP(w, r.WithContext(WithPrincipal(ctx, p)))
 	})

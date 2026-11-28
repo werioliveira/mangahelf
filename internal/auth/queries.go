@@ -165,13 +165,15 @@ func (q *Queries) SessionPrincipal(ctx context.Context, sid uuid.UUID) (*Session
 	var mfaAt sql.NullTime
 	var revokedAt sql.NullTime
 	var lastSeenAt sql.NullTime
-	var ip netip.Addr
+	var ipStr sql.NullString
+	var revokedReason sql.NullString
+	var userAgent sql.NullString
 	err := q.db.QueryRow(ctx,
 		`SELECT us.id, us.user_id, u.status, us.auth_time, us.mfa_at, us.revoked_at, us.revoked_reason, us.ip, us.user_agent, us.last_seen_at
 		 FROM user_sessions us
 		 JOIN users u ON u.id = us.user_id
 		 WHERE us.id = $1`, sid).Scan(
-		&r.SID, &r.UserID, &r.Status, &r.AuthTime, &mfaAt, &revokedAt, &r.RevokedReason, &ip, &r.UserAgent, &lastSeenAt)
+		&r.SID, &r.UserID, &r.Status, &r.AuthTime, &mfaAt, &revokedAt, &revokedReason, &ipStr, &userAgent, &lastSeenAt)
 	if err == pgx.ErrNoRows {
 		return nil, ErrSessionNotFound
 	}
@@ -186,6 +188,17 @@ func (q *Queries) SessionPrincipal(ctx context.Context, sid uuid.UUID) (*Session
 	}
 	if lastSeenAt.Valid {
 		r.LastSeenAt = &lastSeenAt.Time
+	}
+	if ipStr.Valid {
+		if addr, err := netip.ParseAddr(ipStr.String); err == nil {
+			r.IP = addr
+		}
+	}
+	if revokedReason.Valid {
+		r.RevokedReason = revokedReason.String
+	}
+	if userAgent.Valid {
+		r.UserAgent = userAgent.String
 	}
 	return &r, nil
 }

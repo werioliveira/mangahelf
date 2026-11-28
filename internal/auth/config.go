@@ -29,6 +29,7 @@ type Config struct {
 	HIBPCheck          bool
 	CSRFTokenLen       int
 	SessionTokenLen    int
+	HMACKey            []byte
 	RPID               string
 	RPOrigins          []string
 }

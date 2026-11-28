@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/mangashelf/mangashelf/internal/authz"
 	"github.com/mangashelf/mangashelf/internal/services"
 	"github.com/mangashelf/mangashelf/internal/services/oidc"
 )
@@ -17,9 +18,9 @@ func NewOIDCHandler(oidcSvc *oidc.AuthService, authSvc *services.AuthService) *O
 	return &OIDCHandler{oidcSvc: oidcSvc, authSvc: authSvc}
 }
 
-func (h *OIDCHandler) RegisterRoutes(r chi.Router) {
-	r.Get("/auth/oidc/{provider}/login", h.handleOIDCLogin)
-	r.Get("/auth/oidc/{provider}/callback", h.handleOIDCCallback)
+func (h *OIDCHandler) RegisterRoutes(r *authz.Router) {
+	r.HandlePolicy(http.MethodGet, "/auth/oidc/{provider}/login", authz.Public(), h.handleOIDCLogin)
+	r.HandlePolicy(http.MethodGet, "/auth/oidc/{provider}/callback", authz.Public(), h.handleOIDCCallback)
 }
 
 func (h *OIDCHandler) handleOIDCLogin(w http.ResponseWriter, r *http.Request) {

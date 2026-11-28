@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/alexedwards/scs/v2"
+	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -57,10 +58,12 @@ type LoginInput struct {
 	Password string
 }
 
-func NewService(cfg Config, pool *pgxpool.Pool, limiter Limiter, audit *audit.Service) (*Service, error) {
+func NewService(cfg Config, pool *pgxpool.Pool, limiter Limiter, audit *audit.Service, sm *scs.SessionManager) (*Service, error) {
 	q := NewQueries(pool)
 	hasher := NewHasher(cfg.Argon2Params(), cfg.MaxConcurrentHash)
-	sm := NewSessionManager(pool, cfg)
+	if sm == nil {
+		sm = NewSessionManager(pool, cfg)
+	}
 	sessions := &SessionService{sm: sm, cfg: cfg, q: q}
 	tokens := &TokenService{q: q, cfg: cfg}
 	totp := &TOTPService{q: q, cfg: cfg}
@@ -521,9 +524,9 @@ func (s *Service) VerifyRecoveryCode(ctx context.Context, userID uuid.UUID, code
 	return s.q.ConsumeRecoveryCode(ctx, userID, h.Sum(nil))
 }
 
-func (s *Service) BeginWebAuthnRegistration(ctx context.Context, userID uuid.UUID, username string) (webauthn.SessionData, error) {
+func (s *Service) BeginWebAuthnRegistration(ctx context.Context, userID uuid.UUID, username string) (*protocol.CredentialCreation, webauthn.SessionData, error) {
 	if s.webauthn == nil {
-		return webauthn.SessionData{}, ErrWebAuthnNotConfigured
+		return nil, webauthn.SessionData{}, ErrWebAuthnNotConfigured
 	}
 	return s.webauthn.BeginRegistration(ctx, userID, username)
 }
@@ -535,9 +538,9 @@ func (s *Service) FinishWebAuthnRegistration(ctx context.Context, userID uuid.UU
 	return s.webauthn.FinishRegistration(ctx, userID, sessionData, r)
 }
 
-func (s *Service) BeginWebAuthnLogin(ctx context.Context) (webauthn.SessionData, error) {
+func (s *Service) BeginWebAuthnLogin(ctx context.Context) (*protocol.CredentialAssertion, webauthn.SessionData, error) {
 	if s.webauthn == nil {
-		return webauthn.SessionData{}, ErrWebAuthnNotConfigured
+		return nil, webauthn.SessionData{}, ErrWebAuthnNotConfigured
 	}
 	return s.webauthn.BeginLogin(ctx)
 }
@@ -552,7 +555,8 @@ func (s *Service) FinishWebAuthnLogin(ctx context.Context, sessionData webauthn.
 		return nil, err
 	}
 
-	if err := s.sessions.Establish(ctx, Identity{UserID: userID, AuthTime: time.Now().UTC(), MFA: true}, netip.Addr{}, ""); err != nil {
+	ip := ClientIP(r, s.cfg.TrustedProxies, s.cfg.ClientIPHeader)
+	if err := s.sessions.Establish(ctx, Identity{UserID: userID, AuthTime: time.Now().UTC(), MFA: true}, ip, r.UserAgent()); err != nil {
 		return nil, err
 	}
 

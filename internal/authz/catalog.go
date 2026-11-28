@@ -1,5 +1,11 @@
 package authz
 
+import (
+	"context"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
 type Perm string
 
 const (
@@ -95,4 +101,42 @@ func CatalogMap() map[Perm]Def {
 		m[d.Key] = d
 	}
 	return m
+}
+
+func SyncCatalog(ctx context.Context, db *pgxpool.Pool) error {
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	for _, d := range Catalog {
+		scopes := make([]string, len(d.Scopes))
+		for i, s := range d.Scopes {
+			scopes[i] = s.String()
+		}
+		_, err = tx.Exec(ctx, `
+			INSERT INTO permissions (key, desc_text, scopes, requires_mfa)
+			VALUES ($1, $2, $3, $4)
+			ON CONFLICT (key) DO UPDATE SET
+				desc_text = EXCLUDED.desc_text,
+				scopes = EXCLUDED.scopes,
+				requires_mfa = EXCLUDED.requires_mfa
+		`, d.Key, d.Description, scopes, d.RequiresMFA)
+		if err != nil {
+			return err
+		}
+	}
+
+	return tx.Commit(ctx)
+}
+
+func (k ScopeKind) String() string {
+	switch k {
+	case Global:
+		return "global"
+	case Group:
+		return "group"
+	}
+	return "global"
 }

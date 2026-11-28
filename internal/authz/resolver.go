@@ -11,6 +11,10 @@ import (
 	"log/slog"
 )
 
+const (
+	vipSourceAllowPerm = "content.read_vip"
+)
+
 var (
 	ErrUnknownPermission = errors.New("authz: unknown permission")
 	ErrInactiveUser      = errors.New("authz: user inactive")
@@ -24,12 +28,17 @@ type Subject struct {
 }
 
 type Resolver struct {
-	db  *pgxpool.Pool
-	defs map[Perm]Def
+	db          *pgxpool.Pool
+	defs        map[Perm]Def
+	RequireMFA  bool
 }
 
 func NewResolver(db *pgxpool.Pool) *Resolver {
-	return &Resolver{db: db, defs: CatalogMap()}
+	return &Resolver{db: db, defs: CatalogMap(), RequireMFA: true}
+}
+
+func NewResolverWithMFA(db *pgxpool.Pool, requireMFA bool) *Resolver {
+	return &Resolver{db: db, defs: CatalogMap(), RequireMFA: requireMFA}
 }
 
 type grant struct {
@@ -43,7 +52,7 @@ func (r *Resolver) Can(ctx context.Context, s Subject, perm Perm, sc Scope) bool
 	if !known || !s.Active {
 		return false
 	}
-	if def.RequiresMFA && !s.MFAVerified {
+	if def.RequiresMFA && r.RequireMFA && !s.MFAVerified {
 		return false
 	}
 	if sc.Kind == Group && !def.allowsScope(Group) {
@@ -56,7 +65,7 @@ func (r *Resolver) Can(ctx context.Context, s Subject, perm Perm, sc Scope) bool
 		return false
 	}
 
-	var allow, groupRole, globalRole bool
+	var allow, groupRole, globalRole, vip bool
 	for _, g := range grants {
 		if g.Key != perm {
 			continue
@@ -70,9 +79,20 @@ func (r *Resolver) Can(ctx context.Context, s Subject, perm Perm, sc Scope) bool
 			groupRole = true
 		case g.Source == "role_global":
 			globalRole = true
+		case g.Source == "vip" && g.Key == vipSourceAllowPerm:
+			vip = true
 		}
 	}
-	return allow || groupRole || globalRole
+
+	if allow || groupRole || globalRole {
+		return true
+	}
+
+	if perm == vipSourceAllowPerm && vip {
+		return true
+	}
+
+	return false
 }
 
 func (r *Resolver) grantsFor(ctx context.Context, userID uuid.UUID, sc Scope) ([]grant, error) {
@@ -91,12 +111,19 @@ func (r *Resolver) grantsFor(ctx context.Context, userID uuid.UUID, sc Scope) ([
 		FROM group_members gm
 		JOIN role_permissions rp ON rp.role_id = gm.role_id
 		WHERE gm.user_id = $1 AND gm.group_id = $2
+		  AND gm.status = 'active'
 		UNION ALL
 		SELECT 'override', o.permission_key, o.effect
 		FROM user_overrides o
 		WHERE o.user_id = $1
 		  AND (o.scope_group_id IS NULL OR o.scope_group_id = $2)
-		  AND (o.expires_at IS NULL OR o.expires_at > now());
+		  AND (o.expires_at IS NULL OR o.expires_at > now())
+		UNION ALL
+		SELECT 'vip', 'content.read_vip', 'allow'
+		FROM vip_memberships vm
+		WHERE vm.user_id = $1
+		  AND vm.starts_at <= now()
+		  AND vm.expires_at > now();
 	`
 
 	var args []interface{}

@@ -3,6 +3,7 @@ package authz
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
 	"time"
 
@@ -56,7 +57,7 @@ func NewRouter(authz *Resolver, mfaWindow time.Duration) *Router {
 	}
 }
 
-func (rt *Router) Handle(method, pattern string, pol Policy, h http.HandlerFunc) {
+func (rt *Router) HandlePolicy(method, pattern string, pol Policy, h http.HandlerFunc) {
 	rt.registry[method+" "+pattern] = pol
 	rt.Mux.Method(method, pattern, rt.enforce(pol, h))
 }
@@ -87,7 +88,10 @@ func (rt *Router) enforce(pol Policy, h http.HandlerFunc) http.Handler {
 					}
 				}
 				subj := SubjectFromPrincipal(p, rt.mfaWindow)
-				if !rt.authz.Can(r.Context(), subj, pol.Perm, sc) {
+				log.Printf("authz: user=%s perm=%s scope=%v mfa=%v active=%v", subj.UserID, pol.Perm, sc, subj.MFAVerified, subj.Active)
+				can := rt.authz.Can(r.Context(), subj, pol.Perm, sc)
+				log.Printf("authz: can=%v", can)
+				if !can {
 					http.Error(w, "forbidden", http.StatusForbidden)
 					return
 				}

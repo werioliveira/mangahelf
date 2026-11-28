@@ -8,9 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/mangashelf/mangashelf/internal/ports"
 	"github.com/alexedwards/scs/v2"
 	"golang.org/x/crypto/argon2"
@@ -23,6 +25,16 @@ type AuthService struct {
 
 func NewAuthService(db *sql.DB, sm *scs.SessionManager) *AuthService {
 	return &AuthService{db: db, sm: sm}
+}
+
+// DB retorna a conexao com o banco de dados.
+func (s *AuthService) DB() *sql.DB {
+	return s.db
+}
+
+// SM retorna o gerente de sessoes.
+func (s *AuthService) SM() *scs.SessionManager {
+	return s.sm
 }
 
 // HashPassword gera um hash argon2id da senha
@@ -75,55 +87,24 @@ func (s *AuthService) Login(ctx context.Context, email, password string, ipAddre
 	).Scan(&userID, &passwordHash, &status)
 
 	if err == sql.ErrNoRows {
-		s.recordLoginAttempt(ctx, email, ipAddress, userAgent, false, "usuario nao encontrado")
 		return nil, errors.New("email ou senha invalidos")
 	}
 	if err != nil {
 		return nil, err
-	}
-
-	// Conta bloqueada? (locked_until no futuro)
-	var lockedUntil sql.NullTime
-	err = s.db.QueryRowContext(ctx,
-		`SELECT locked_until FROM users WHERE id = $1`,
-		userID,
-	).Scan(&lockedUntil)
-	if err != nil {
-		return nil, err
-	}
-	if lockedUntil.Valid && lockedUntil.Time.After(time.Now()) {
-		s.recordLoginAttempt(ctx, email, ipAddress, userAgent, false, "conta bloqueada")
-		return nil, errors.New("email ou senha invalidos")
 	}
 
 	if status != "active" {
-		s.recordLoginAttempt(ctx, email, ipAddress, userAgent, false, "usuario inativo ou nao verificado")
 		return nil, errors.New("email ou senha invalidos")
 	}
 
 	if !passwordHash.Valid {
 		// Conta apenas OIDC/social: nao possui senha local, nao autentica por login de senha.
-		s.recordLoginAttempt(ctx, email, ipAddress, userAgent, false, "conta sem senha local")
 		return nil, errors.New("email ou senha invalidos")
 	}
 
 	if !VerifyPassword(password, passwordHash.String) {
-		s.incrementFailedLogin(ctx, email)
-		// Bloquear a conta após 5 falhas consecutivas por 15 minutos.
-		var attempts int
-		_ = s.db.QueryRowContext(ctx, `SELECT failed_login_attempts FROM users WHERE email=$1`, email).Scan(&attempts)
-		if attempts >= 5 {
-			s.db.ExecContext(ctx, `UPDATE users SET locked_until = now() + interval '15 minutes' WHERE email=$1`, email)
-			s.recordLoginAttempt(ctx, email, ipAddress, userAgent, false, "conta bloqueada por falhas repetidas")
-		} else {
-			s.recordLoginAttempt(ctx, email, ipAddress, userAgent, false, "senha invalida")
-		}
 		return nil, errors.New("email ou senha invalidos")
 	}
-
-	s.resetFailedLogin(ctx, email)
-	s.db.ExecContext(ctx, "UPDATE users SET last_login_at = now(), failed_login_attempts = 0, locked_until = NULL WHERE id = $1", userID)
-	s.recordLoginAttempt(ctx, email, ipAddress, userAgent, true, "sucesso")
 
 	return s.GetUserByID(ctx, userID)
 }
@@ -207,13 +188,12 @@ func (s *AuthService) GetUserByEmail(ctx context.Context, email string) (*ports.
 
 	err := s.db.QueryRowContext(ctx,
 		`SELECT id, email, username, password_hash, status, oauth_provider,
-		 oauth_provider_id, created_at, updated_at, last_login_at,
-		 failed_login_attempts, locked_until
+		 oauth_provider_id, created_at, updated_at, last_login_at
 		 FROM users WHERE email = $1`,
 		email,
 	).Scan(&u.ID, &u.Email, &name, &passwordHash, &status, &u.OAuthProvider,
 		&u.OAuthProviderID, &u.CreatedAt, &u.UpdatedAt,
-		&u.LastLoginAt, &u.FailedLoginAttempts, &u.LockedUntil)
+		&u.LastLoginAt)
 
 	if err != nil {
 		if err == sql.ErrNoRows {
@@ -280,30 +260,6 @@ func (s *AuthService) HasPermission(ctx context.Context, userID string, permissi
 	return false, nil
 }
 
-func (s *AuthService) recordLoginAttempt(ctx context.Context, email, ipAddress, userAgent string, success bool, reason string) {
-	s.db.ExecContext(ctx,
-		`INSERT INTO login_attempts (email, ip_address, user_agent, success, reason)
-		 VALUES ($1, $2, $3, $4, $5)`,
-		email, ipAddress, userAgent, success, reason,
-	)
-}
-
-func (s *AuthService) incrementFailedLogin(ctx context.Context, email string) {
-	s.db.ExecContext(ctx,
-		`UPDATE users SET failed_login_attempts = failed_login_attempts + 1
-		 WHERE email = $1`,
-		email,
-	)
-}
-
-func (s *AuthService) resetFailedLogin(ctx context.Context, email string) {
-	s.db.ExecContext(ctx,
-		`UPDATE users SET failed_login_attempts = 0
-		 WHERE email = $1`,
-		email,
-	)
-}
-
 func subtleConstantTimeCompare(a, b []byte) bool {
 	if len(a) != len(b) {
 		return false
@@ -345,8 +301,29 @@ func (s *AuthService) CreateOIDCUser(ctx context.Context, email, name, provider,
 // SaveSession salva a sessão do usuário (cookie httpOnly) e rotaciona o ID da sessão
 // para evitar fixação de sessão.
 func (s *AuthService) SaveSession(w http.ResponseWriter, r *http.Request, userID string) error {
-	s.sm.Put(r.Context(), "uid", userID)
+	uid, err := uuid.Parse(userID)
+	if err != nil {
+		return err
+	}
 	if err := s.sm.RenewToken(r.Context()); err != nil {
+		return err
+	}
+	sid := uuid.New()
+	s.sm.Put(r.Context(), "sid", sid.String())
+	s.sm.Put(r.Context(), "uid", userID)
+	s.sm.Put(r.Context(), "auth_time", time.Now().UTC().Unix())
+
+	ip := netip.MustParseAddr("127.0.0.1")
+	if remote, err := netip.ParseAddrPort(r.RemoteAddr); err == nil {
+		ip = remote.Addr()
+	}
+	ua := r.UserAgent()
+
+	_, err = s.db.ExecContext(r.Context(),
+		`INSERT INTO user_sessions (id, user_id, auth_time, ip, user_agent) VALUES ($1, $2, $3, $4, $5)`,
+		sid, uid, time.Now().UTC(), ip.String(), ua,
+	)
+	if err != nil {
 		return err
 	}
 	return nil
@@ -358,8 +335,17 @@ func (s *AuthService) UserIDFromSession(r *http.Request) (string, bool) {
 	return uid, uid != ""
 }
 
-// ClearSession limpa a sessão do usuário.
+// ClearSession limpa a sessão do usuário e revoga a linha em user_sessions.
 func (s *AuthService) ClearSession(w http.ResponseWriter, r *http.Request) error {
+	sid := s.sm.GetString(r.Context(), "sid")
+	if sid != "" {
+		if sidUUID, err := uuid.Parse(sid); err == nil {
+			s.db.ExecContext(r.Context(),
+				`UPDATE user_sessions SET revoked_at = now(), revoked_reason = 'logout' WHERE id = $1`,
+				sidUUID,
+			)
+		}
+	}
 	s.sm.Destroy(r.Context())
 	return nil
 }

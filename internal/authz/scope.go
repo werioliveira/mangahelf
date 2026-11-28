@@ -1,6 +1,8 @@
 package authz
 
 import (
+	"net/http"
+
 	"github.com/google/uuid"
 )
 
@@ -11,6 +13,12 @@ type Scope struct {
 
 func GlobalScope() Scope {
 	return Scope{Kind: Global}
+}
+
+func GlobalScopeFn() ScopeFn {
+	return func(*http.Request) (Scope, error) {
+		return GlobalScope(), nil
+	}
 }
 
 func GroupScope(groupID uuid.UUID) Scope {

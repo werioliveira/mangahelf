@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Mail, Lock, ArrowRight } from "lucide-react";
+import { Mail, Lock, ArrowRight, Key } from "lucide-react";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "/api";
 
@@ -127,6 +127,15 @@ export default function LoginPage() {
               className="flex items-center justify-center gap-2 w-full py-3 px-4 border border-border rounded-lg text-sm font-medium text-foreground bg-background hover:bg-secondary focus:outline-none focus:ring-2 focus:ring-primary/20 transition-colors"
             >
               Google
+            </button>
+            <button
+              onClick={() => {
+                router.push(`/auth/passkey?next=${encodeURIComponent(new URLSearchParams(window.location.search).get("next") || "/")}`);
+              }}
+              className="flex items-center justify-center gap-2 w-full py-3 px-4 border border-border rounded-lg text-sm font-medium text-foreground bg-background hover:bg-secondary focus:outline-none focus:ring-2 focus:ring-primary/20 transition-colors"
+            >
+              <Key className="w-4 h-4" />
+              Access key (passkey)
             </button>
           </div>
 
