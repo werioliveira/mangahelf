@@ -1,0 +1,31 @@
+# Regras Semgrep - Frontend (TypeScript, anti-escalacao)
+#
+# A autorizacao eh decisao do servidor. O cliente nao deve gatear acoes
+# sensíveis apenas por papel/role lido localmente, nem confiar em dados do
+# cliente para mutacoes privilegiadas.
+
+rules:
+  - id: frontend.authz.no-client-side-admin-gate
+    languages: [typescript]
+    message: "Não gateie ações sensíveis apenas no cliente (user.role/isAdmin/isVIP). Valide no servidor via authz."
+    severity: WARNING
+    pattern-either:
+      - pattern: $U.role === "admin"
+      - pattern: $U.role === "ADMIN"
+      - pattern: $U.isAdmin
+      - pattern: $U.isVIP
+      - pattern: $U.isStaff
+    paths:
+      include: ["**/apps/web/**"]
+
+  - id: frontend.authz.no-localstorage-session
+    languages: [typescript]
+    message: "Não armazene tokens de sessão/auth em localStorage (risco de escaleração de sessão)."
+    severity: WARNING
+    pattern-either:
+      - pattern: localStorage.setItem("ms_session", ...)
+      - pattern: localStorage.setItem("ms_token", ...)
+      - pattern: localStorage.setItem("access_token", ...)
+      - pattern: localStorage.setItem("refresh_token", ...)
+    paths:
+      include: ["**/apps/web/**"]

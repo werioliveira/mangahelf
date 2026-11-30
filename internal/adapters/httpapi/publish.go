@@ -116,16 +116,26 @@ func (h *PublishHandler) publishBatch(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "batch_id invalido", http.StatusBadRequest)
 		return
 	}
-	list, err := h.chapterSvc.PublishBatch(r.Context(), id)
+	published, skipped, err := h.chapterSvc.PublishBatch(r.Context(), id)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	out := make([]map[string]any, len(list))
-	for i, ch := range list {
+	out := make([]map[string]any, len(published))
+	for i, ch := range published {
 		out[i] = map[string]any{"id": ch.ID, "state": ch.State, "series_id": ch.SeriesID}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"published": out})
+	skippedOut := make([]map[string]any, len(skipped))
+	for i, ch := range skipped {
+		reason := ""
+		if ch.HasConflict {
+			reason = "conflito de numeração"
+		} else if ch.NumberAmbiguous {
+			reason = "número ambíguo"
+		}
+		skippedOut[i] = map[string]any{"id": ch.ID, "state": ch.State, "series_id": ch.SeriesID, "reason": reason}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"published": out, "skipped": skippedOut})
 }
 
 func isNotFound(err error) bool {

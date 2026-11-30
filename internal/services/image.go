@@ -36,7 +36,7 @@ func NewPageService(db *sql.DB) *PageService {
 
 func (s *PageService) List(ctx context.Context, chapterID string) ([]Page, error) {
 	rows, err := s.db.QueryContext(ctx,
-		"SELECT id, chapter_id, number, storage_key, width, height, created_at FROM pages WHERE chapter_id=$1 ORDER BY number ASC",
+		"SELECT id, chapter_id, page_number, storage_key, width, height, created_at FROM chapter_pages WHERE chapter_id=$1 ORDER BY page_number ASC",
 		chapterID,
 	)
 	if err != nil {

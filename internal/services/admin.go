@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"strconv"
 	"time"
 )
@@ -88,10 +87,11 @@ func (s *AdminService) ListSeriesAdmin(ctx context.Context) ([]SeriesAdmin, erro
 
 // AdminChapterUpdate representa mudancas permitidas por admin em um capitulo.
 type AdminChapterUpdate struct {
-	State   *string `json:"state,omitempty"`
-	Access  *string `json:"access,omitempty"`
-	Title   *string `json:"title,omitempty"`
-	Number  *int    `json:"number,omitempty"`
+	State       *string `json:"state,omitempty"`
+	Access      *string `json:"access,omitempty"`
+	Title       *string `json:"title,omitempty"`
+	Number      *int    `json:"number,omitempty"`
+	ScheduledAt *string `json:"scheduled_at,omitempty"`
 }
 
 // UpdateChapterAdmin permite que staff edite um capitulo.
@@ -119,6 +119,18 @@ func (s *AdminService) UpdateChapterAdmin(ctx context.Context, chapterID string,
 		sets = append(sets, "access=$"+strconv.Itoa(argIdx))
 		args = append(args, *in.Access)
 		argIdx++
+		// Acesso antecipado exige public_at para o timer de liberação.
+		// Se ainda não houver, agenda para 1h à frente (mesma regra do ChapterService.Update).
+		if *in.Access == "early" {
+			var currentPublicAt sql.NullTime
+			_ = s.db.QueryRowContext(ctx, "SELECT public_at FROM chapters WHERE id=$1", chapterID).Scan(&currentPublicAt)
+			if !currentPublicAt.Valid {
+				t := time.Now().Add(1 * time.Hour)
+				sets = append(sets, "public_at=$"+strconv.Itoa(argIdx))
+				args = append(args, t)
+				argIdx++
+			}
+		}
 	}
 	if in.Title != nil {
 		sets = append(sets, "title=$"+strconv.Itoa(argIdx))
@@ -138,23 +150,27 @@ func (s *AdminService) UpdateChapterAdmin(ctx context.Context, chapterID string,
 		var existingID string
 		err = s.db.QueryRowContext(ctx, `SELECT id FROM chapters WHERE series_id=$1 AND number=$2 AND id<>$3`, seriesID, *in.Number, chapterID).Scan(&existingID)
 		if err == nil {
-			// Número já existe: renumera o capítulo existente para o próximo livre
-			var nextFree int
-			err = s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(number), 0)::int FROM chapters WHERE series_id=$1 AND number>=$2`, seriesID, *in.Number+1).Scan(&nextFree)
-			if err != nil {
-				return err
-			}
-			nextFree++
-			_, err = s.db.ExecContext(ctx, `UPDATE chapters SET number=$1 WHERE id=$2`, nextFree, existingID)
-			if err != nil {
-				return fmt.Errorf("falha ao renumera capítulo existente: %w", err)
-			}
+			return ErrChapterNumberConflict
 		} else if err != sql.ErrNoRows {
 			return err
 		}
 		sets = append(sets, "number=$"+strconv.Itoa(argIdx))
 		args = append(args, *in.Number)
 		argIdx++
+		sets = append(sets, "number_ambiguous=false")
+	}
+	if in.ScheduledAt != nil {
+		t, err := time.Parse(time.RFC3339, *in.ScheduledAt)
+		if err != nil {
+			return errors.New("scheduled_at invalido (use RFC3339)")
+		}
+		if t.Before(time.Now()) {
+			return errors.New("scheduled_at deve ser no futuro")
+		}
+		sets = append(sets, "scheduled_at=$"+strconv.Itoa(argIdx))
+		args = append(args, t)
+		argIdx++
+		sets = append(sets, "state='scheduled'")
 	}
 	if len(sets) == 0 {
 		return errors.New("nenhum campo para atualizar")

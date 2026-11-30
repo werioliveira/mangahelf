@@ -13,17 +13,22 @@ import (
 	"github.com/mangashelf/mangashelf/internal/uploadstate"
 )
 
+var ErrChapterNumberConflict = errors.New("numero de capitulo em conflito")
+
 type Chapter struct {
-	ID        string    `json:"id"`
-	SeriesID  string    `json:"series_id"`
-	Number    int       `json:"number"`
-	Title     string    `json:"title,omitempty"`
-	State     string    `json:"state"`
-	Access    string    `json:"access"`
-	PublicAt  *time.Time `json:"public_at,omitempty"`
-	GroupID   string    `json:"group_id,omitempty"`
-	CreatedAt string    `json:"created_at"`
-	UpdatedAt string    `json:"updated_at"`
+	ID              string     `json:"id"`
+	SeriesID        string     `json:"series_id"`
+	Number          int        `json:"number"`
+	Title           string     `json:"title,omitempty"`
+	State           string     `json:"state"`
+	Access          string     `json:"access"`
+	PublicAt        *time.Time `json:"public_at,omitempty"`
+	ScheduledAt     *time.Time `json:"scheduled_at,omitempty"`
+	GroupID         string     `json:"group_id,omitempty"`
+	HasConflict     bool       `json:"has_conflict"`
+	NumberAmbiguous bool       `json:"number_ambiguous"`
+	CreatedAt       string     `json:"created_at"`
+	UpdatedAt       string     `json:"updated_at"`
 }
 
 type CreateChapterInput struct {
@@ -72,7 +77,7 @@ func (s *ChapterService) Create(ctx context.Context, in CreateChapterInput) (Cha
 		return Chapter{}, errors.New("numero deve ser maior que zero")
 	}
 	if in.State == "" {
-		in.State = "draft"
+		in.State = "needs_review"
 	}
 	if in.Access == "" {
 		in.Access = "public"
@@ -88,13 +93,13 @@ func (s *ChapterService) Create(ctx context.Context, in CreateChapterInput) (Cha
 	var id string
 	var publicAtInterface any = pubAt
 	err := s.db.QueryRowContext(ctx,
-		"INSERT INTO chapters (series_id, number, title, state, access, public_at) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, series_id, number::int, title, state, access, public_at, created_at, updated_at",
+		"INSERT INTO chapters (series_id, number, title, state, access, public_at, has_conflict, number_ambiguous) VALUES ($1, $2, $3, $4, $5, $6, false, false) RETURNING id, series_id, number::int, title, state, access, public_at, has_conflict, number_ambiguous, created_at, updated_at",
 		in.SeriesID, in.Number, in.Title, in.State, in.Access, publicAtInterface,
-	).Scan(&id, &in.SeriesID, &in.Number, &in.Title, &in.State, &in.Access, &publicAtInterface, new(string), new(string))
+	).Scan(&id, &in.SeriesID, &in.Number, &in.Title, &in.State, &in.Access, &publicAtInterface, new(bool), new(bool), new(string), new(string))
 	if err != nil {
 		return Chapter{}, err
 	}
-	ch := Chapter{ID: id, SeriesID: in.SeriesID, Number: in.Number, Title: in.Title, State: in.State, Access: in.Access}
+	ch := Chapter{ID: id, SeriesID: in.SeriesID, Number: in.Number, Title: in.Title, State: in.State, Access: in.Access, HasConflict: false, NumberAmbiguous: false}
 	if pubAt != nil {
 		ch.PublicAt = pubAt
 	}
@@ -102,7 +107,7 @@ func (s *ChapterService) Create(ctx context.Context, in CreateChapterInput) (Cha
 }
 
 func (s *ChapterService) List(ctx context.Context, seriesID string, publicOnly bool) ([]Chapter, error) {
-	query := `		SELECT c.id, c.series_id, c.number::int, c.title, c.state, c.access, c.public_at, c.created_at, c.updated_at FROM chapters c`
+	query := `		SELECT c.id, c.series_id, c.number::int, c.title, c.state, c.access, c.public_at, c.scheduled_at, c.has_conflict, c.number_ambiguous, c.created_at, c.updated_at FROM chapters c`
 	args := []any{}
 	conds := []string{}
 	if seriesID != "" {
@@ -125,12 +130,22 @@ func (s *ChapterService) List(ctx context.Context, seriesID string, publicOnly b
 	var out []Chapter
 	for rows.Next() {
 		var ch Chapter
-		var pubAt sql.NullTime
-		if err := rows.Scan(&ch.ID, &ch.SeriesID, &ch.Number, &ch.Title, &ch.State, &ch.Access, &pubAt, &ch.CreatedAt, &ch.UpdatedAt); err != nil {
+		var pubAt, schedAt sql.NullTime
+		var hasConflict, numberAmbiguous sql.NullBool
+		if err := rows.Scan(&ch.ID, &ch.SeriesID, &ch.Number, &ch.Title, &ch.State, &ch.Access, &pubAt, &schedAt, &hasConflict, &numberAmbiguous, &ch.CreatedAt, &ch.UpdatedAt); err != nil {
 			return nil, err
 		}
 		if pubAt.Valid {
 			ch.PublicAt = &pubAt.Time
+		}
+		if schedAt.Valid {
+			ch.ScheduledAt = &schedAt.Time
+		}
+		if hasConflict.Valid {
+			ch.HasConflict = hasConflict.Bool
+		}
+		if numberAmbiguous.Valid {
+			ch.NumberAmbiguous = numberAmbiguous.Bool
 		}
 		out = append(out, ch)
 	}
@@ -139,18 +154,28 @@ func (s *ChapterService) List(ctx context.Context, seriesID string, publicOnly b
 
 func (s *ChapterService) Get(ctx context.Context, id string) (Chapter, error) {
 	var ch Chapter
-	var pubAt sql.NullTime
+	var pubAt, schedAt sql.NullTime
+	var hasConflict, numberAmbiguous sql.NullBool
 	err := s.db.QueryRowContext(ctx, `
-		SELECT c.id, c.series_id, c.number::int, c.title, c.state, c.access, c.public_at, s.group_id, c.created_at, c.updated_at
+		SELECT c.id, c.series_id, c.number::int, c.title, c.state, c.access, c.public_at, c.scheduled_at, c.has_conflict, c.number_ambiguous, s.group_id, c.created_at, c.updated_at
 		FROM chapters c
 		JOIN series s ON s.id = c.series_id
 		WHERE c.id=$1
-	`, id).Scan(&ch.ID, &ch.SeriesID, &ch.Number, &ch.Title, &ch.State, &ch.Access, &pubAt, &ch.GroupID, &ch.CreatedAt, &ch.UpdatedAt)
+	`, id).Scan(&ch.ID, &ch.SeriesID, &ch.Number, &ch.Title, &ch.State, &ch.Access, &pubAt, &schedAt, &hasConflict, &numberAmbiguous, &ch.GroupID, &ch.CreatedAt, &ch.UpdatedAt)
 	if err != nil {
 		return Chapter{}, err
 	}
 	if pubAt.Valid {
 		ch.PublicAt = &pubAt.Time
+	}
+	if schedAt.Valid {
+		ch.ScheduledAt = &schedAt.Time
+	}
+	if hasConflict.Valid {
+		ch.HasConflict = hasConflict.Bool
+	}
+	if numberAmbiguous.Valid {
+		ch.NumberAmbiguous = numberAmbiguous.Bool
 	}
 	return ch, nil
 }
@@ -188,26 +213,20 @@ func (s *ChapterService) Update(ctx context.Context, id string, in UpdateChapter
 		var existingID string
 		err := s.db.QueryRowContext(ctx, `SELECT id FROM chapters WHERE series_id=$1 AND number=$2 AND id<>$3`, ch.SeriesID, *in.Number, ch.ID).Scan(&existingID)
 		if err == nil {
-			// Número já existe: renumera o capítulo existente para o próximo livre
-			nextFree, err := s.nextFreeChapterNumber(ctx, ch.SeriesID, *in.Number+1)
-			if err != nil {
-				return Chapter{}, fmt.Errorf("falha ao encontrar número livre: %w", err)
-			}
-			_, err = s.db.ExecContext(ctx, `UPDATE chapters SET number=$1 WHERE id=$2`, nextFree, existingID)
-			if err != nil {
-				return Chapter{}, fmt.Errorf("falha ao renumera capítulo existente: %w", err)
-			}
+			return Chapter{}, ErrChapterNumberConflict
 		} else if err != sql.ErrNoRows {
-			return Chapter{}, fmt.Errorf("falha ao verificar número duplicado: %w", err)
+			return Chapter{}, fmt.Errorf("falha ao verificar nÃºmero duplicado: %w", err)
 		}
 		ch.Number = *in.Number
+		ch.NumberAmbiguous = false
+		ch.HasConflict = false
 	}
 
 	var pubAtInterface any
 	if ch.PublicAt != nil {
 		pubAtInterface = *ch.PublicAt
 	}
-	_, err = s.db.ExecContext(ctx, "UPDATE chapters SET title=$1, number=$2, state=$3, access=$4, public_at=$5, updated_at=now() WHERE id=$6", ch.Title, ch.Number, ch.State, ch.Access, pubAtInterface, id)
+	_, err = s.db.ExecContext(ctx, "UPDATE chapters SET title=$1, number=$2, state=$3, access=$4, public_at=$5, has_conflict=$6, number_ambiguous=$7, updated_at=now() WHERE id=$8", ch.Title, ch.Number, ch.State, ch.Access, pubAtInterface, ch.HasConflict, ch.NumberAmbiguous, id)
 	return ch, err
 }
 
@@ -246,9 +265,10 @@ func (s *ChapterService) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
-// Publish passa um capitulo de ready para published dentro de uma transacao,
+// Publish passa um capitulo de needs_review/draft/scheduled para published dentro de uma transacao,
 // atualizando o updated_at da serie e invalidando o cache. As imagens ja estao
 // no caminho final, nao ha copia de storage.
+// Bloqueia publicação se has_conflict=true ou number_ambiguous=true.
 func (s *ChapterService) Publish(ctx context.Context, id string) (Chapter, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -260,10 +280,11 @@ func (s *ChapterService) Publish(ctx context.Context, id string) (Chapter, error
 	var pubAt sql.NullTime
 	var number sql.NullString
 	var seriesID string
+	var hasConflict, numberAmbiguous sql.NullBool
 	err = tx.QueryRowContext(ctx, `
-		SELECT c.id, c.series_id, c.number::int::text, c.title, c.state, c.access, c.public_at, c.created_at, c.updated_at
+		SELECT c.id, c.series_id, c.number::int::text, c.title, c.state, c.access, c.public_at, c.has_conflict, c.number_ambiguous, c.created_at, c.updated_at
 		FROM chapters c WHERE c.id=$1 FOR UPDATE`, id).
-		Scan(&ch.ID, &ch.SeriesID, &number, &ch.Title, &ch.State, &ch.Access, &pubAt, &ch.CreatedAt, &ch.UpdatedAt)
+		Scan(&ch.ID, &ch.SeriesID, &number, &ch.Title, &ch.State, &ch.Access, &pubAt, &hasConflict, &numberAmbiguous, &ch.CreatedAt, &ch.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return Chapter{}, fmt.Errorf("capitulo nao encontrado: %s", id)
 	}
@@ -274,6 +295,20 @@ func (s *ChapterService) Publish(ctx context.Context, id string) (Chapter, error
 		ch.Number = n
 	}
 	seriesID = ch.SeriesID
+	if hasConflict.Valid {
+		ch.HasConflict = hasConflict.Bool
+	}
+	if numberAmbiguous.Valid {
+		ch.NumberAmbiguous = numberAmbiguous.Bool
+	}
+
+	// Bloquear publicação se houver conflito ou ambiguidade
+	if ch.HasConflict {
+		return Chapter{}, fmt.Errorf("não é possível publicar: capítulo tem conflito de numeração (has_conflict=true). Resolva o conflito antes de publicar")
+	}
+	if ch.NumberAmbiguous {
+		return Chapter{}, fmt.Errorf("não é possível publicar: número do capítulo é ambíguo (number_ambiguous=true). Revise o número antes de publicar")
+	}
 
 	if !uploadstate.CanTransitionChapter(uploadstate.ChapterState(ch.State), uploadstate.ChapterPublished) {
 		return Chapter{}, fmt.Errorf("transicao invalida %s -> published", ch.State)
@@ -298,64 +333,74 @@ func (s *ChapterService) Publish(ctx context.Context, id string) (Chapter, error
 }
 
 // PublishBatch publica atomicamente todos os capítulos prontos de um lote.
-// Ou todos saem para published ou nenhum (rollback em qualquer falha).
-func (s *ChapterService) PublishBatch(ctx context.Context, batchID string) ([]Chapter, error) {
+// Capítulos com has_conflict=true ou number_ambiguous=true são pulados (não publicados)
+// e reportados na lista de retorno.
+// Retorna (publicados, pulados, erro). Se houver erro de transação, rollback total.
+func (s *ChapterService) PublishBatch(ctx context.Context, batchID string) ([]Chapter, []Chapter, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer tx.Rollback()
 
 	type chapterRef struct {
-		id        string
-		seriesID  string
-		state     string
+		id              string
+		seriesID        string
+		state           string
+		hasConflict     bool
+		numberAmbiguous bool
 	}
 	rows, err := tx.QueryContext(ctx, `
-		SELECT c.id, c.series_id, c.state
+		SELECT c.id, c.series_id, c.state, c.has_conflict, c.number_ambiguous
 		FROM chapters c
 		JOIN upload_items ui ON ui.id = c.upload_item_id
 		WHERE ui.batch_id = $1
 		FOR UPDATE`, batchID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 
 	var refs []chapterRef
+	var skipped []chapterRef
 	seriesSet := make(map[string]bool)
 	for rows.Next() {
 		var ref chapterRef
-		if err := rows.Scan(&ref.id, &ref.seriesID, &ref.state); err != nil {
-			return nil, err
+		if err := rows.Scan(&ref.id, &ref.seriesID, &ref.state, &ref.hasConflict, &ref.numberAmbiguous); err != nil {
+			return nil, nil, err
+		}
+		// Pular capítulos com conflito ou ambiguidade
+		if ref.hasConflict || ref.numberAmbiguous {
+			skipped = append(skipped, ref)
+			continue
 		}
 		refs = append(refs, ref)
 		seriesSet[ref.seriesID] = true
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	for _, ref := range refs {
 		if !uploadstate.CanTransitionChapter(uploadstate.ChapterState(ref.state), uploadstate.ChapterPublished) {
-			return nil, fmt.Errorf("capitulo %s nao esta pronto para publicacao: %s", ref.id, ref.state)
+			return nil, nil, fmt.Errorf("capitulo %s nao esta pronto para publicacao: %s", ref.id, ref.state)
 		}
 	}
 
 	now := time.Now()
 	for _, ref := range refs {
-		if _, err = tx.ExecContext(ctx, `UPDATE chapters SET state=$1, public_at=$2, updated_at=$2 WHERE id=$3 AND state=$4`,
-			uploadstate.ChapterPublished, now, ref.id, uploadstate.ChapterReady); err != nil {
-			return nil, err
+		if _, err = tx.ExecContext(ctx, `UPDATE chapters SET state=$1, public_at=$2, updated_at=$2 WHERE id=$3`,
+			uploadstate.ChapterPublished, now, ref.id); err != nil {
+			return nil, nil, err
 		}
 	}
 	for seriesID := range seriesSet {
 		if _, err = tx.ExecContext(ctx, `UPDATE series SET updated_at=$1 WHERE id=$2`, now, seriesID); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	if err = tx.Commit(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	out := make([]Chapter, 0, len(refs))
@@ -369,16 +414,33 @@ func (s *ChapterService) PublishBatch(ctx context.Context, batchID string) ([]Ch
 			UpdatedAt: now.Format(time.RFC3339),
 		})
 	}
+
+	skippedOut := make([]Chapter, 0, len(skipped))
+	for _, ref := range skipped {
+		skippedOut = append(skippedOut, Chapter{
+			ID:              ref.id,
+			SeriesID:        ref.seriesID,
+			State:           ref.state,
+			HasConflict:     ref.hasConflict,
+			NumberAmbiguous: ref.numberAmbiguous,
+			CreatedAt:       now.Format(time.RFC3339),
+			UpdatedAt:       now.Format(time.RFC3339),
+		})
+	}
+
 	for seriesID := range seriesSet {
 		s.invalidateCache(ctx, seriesID, "")
 	}
 	for _, ref := range refs {
 		s.invalidateCache(ctx, ref.seriesID, ref.id)
 	}
-	return out, nil
+	for _, ref := range skipped {
+		s.invalidateCache(ctx, ref.seriesID, ref.id)
+	}
+	return out, skippedOut, nil
 }
 
-// Unpublish passa um capitulo de published de volta para ready (reversao).
+// Unpublish passa um capitulo de published de volta para draft (reversao editorial).
 func (s *ChapterService) Unpublish(ctx context.Context, id string) (Chapter, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -390,10 +452,11 @@ func (s *ChapterService) Unpublish(ctx context.Context, id string) (Chapter, err
 	var pubAt sql.NullTime
 	var number sql.NullString
 	var seriesID string
+	var hasConflict, numberAmbiguous sql.NullBool
 	err = tx.QueryRowContext(ctx, `
-		SELECT c.id, c.series_id, c.number::int::text, c.title, c.state, c.access, c.public_at, c.created_at, c.updated_at
+		SELECT c.id, c.series_id, c.number::int::text, c.title, c.state, c.access, c.public_at, c.has_conflict, c.number_ambiguous, c.created_at, c.updated_at
 		FROM chapters c WHERE c.id=$1 FOR UPDATE`, id).
-		Scan(&ch.ID, &ch.SeriesID, &number, &ch.Title, &ch.State, &ch.Access, &pubAt, &ch.CreatedAt, &ch.UpdatedAt)
+		Scan(&ch.ID, &ch.SeriesID, &number, &ch.Title, &ch.State, &ch.Access, &pubAt, &hasConflict, &numberAmbiguous, &ch.CreatedAt, &ch.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return Chapter{}, fmt.Errorf("capitulo nao encontrado: %s", id)
 	}
@@ -404,13 +467,23 @@ func (s *ChapterService) Unpublish(ctx context.Context, id string) (Chapter, err
 		ch.Number = n
 	}
 	seriesID = ch.SeriesID
+	if hasConflict.Valid {
+		ch.HasConflict = hasConflict.Bool
+	}
+	if numberAmbiguous.Valid {
+		ch.NumberAmbiguous = numberAmbiguous.Bool
+	}
 
 	if ch.State != string(uploadstate.ChapterPublished) {
 		return Chapter{}, fmt.Errorf("apenas capitulos publicados podem ser despublicados: %s", ch.State)
 	}
 
+	if !uploadstate.CanTransitionChapter(uploadstate.ChapterState(ch.State), uploadstate.ChapterDraft) {
+		return Chapter{}, fmt.Errorf("transicao invalida %s -> draft", ch.State)
+	}
+
 	now := time.Now()
-	if _, err = tx.ExecContext(ctx, `UPDATE chapters SET state='ready', updated_at=$1 WHERE id=$2`, now, id); err != nil {
+	if _, err = tx.ExecContext(ctx, `UPDATE chapters SET state=$1, public_at=NULL, updated_at=$1 WHERE id=$2`, uploadstate.ChapterDraft, now, id); err != nil {
 		return Chapter{}, err
 	}
 	if _, err = tx.ExecContext(ctx, `UPDATE series SET updated_at=$1 WHERE id=$2`, now, seriesID); err != nil {
@@ -420,16 +493,162 @@ func (s *ChapterService) Unpublish(ctx context.Context, id string) (Chapter, err
 		return Chapter{}, err
 	}
 
-	ch.State = string(uploadstate.ChapterReady)
+	ch.State = string(uploadstate.ChapterDraft)
 	ch.PublicAt = nil
 	s.invalidateCache(ctx, seriesID, id)
 	return ch, nil
 }
 
-func (s *ChapterService) invalidateCache(ctx context.Context, seriesID, chapterID string) {
-	if s.cache == nil {
-		return
+// Schedule agenda um capítulo para publicação automática em scheduledAt.
+// O capítulo passa para o estado "scheduled" e o worker o publica quando o horário chegar.
+func (s *ChapterService) Schedule(ctx context.Context, id string, scheduledAt time.Time) (Chapter, error) {
+	if scheduledAt.Before(time.Now()) {
+		return Chapter{}, fmt.Errorf("horario de agendamento deve ser no futuro")
 	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Chapter{}, err
+	}
+	defer tx.Rollback()
+
+	var ch Chapter
+	var pubAt, schedAt sql.NullTime
+	var number sql.NullString
+	var seriesID string
+	var hasConflict, numberAmbiguous sql.NullBool
+	err = tx.QueryRowContext(ctx, `
+		SELECT c.id, c.series_id, c.number::int::text, c.title, c.state, c.access, c.public_at, c.scheduled_at, c.has_conflict, c.number_ambiguous, c.created_at, c.updated_at
+		FROM chapters c WHERE c.id=$1 FOR UPDATE`, id).
+		Scan(&ch.ID, &ch.SeriesID, &number, &ch.Title, &ch.State, &ch.Access, &pubAt, &schedAt, &hasConflict, &numberAmbiguous, &ch.CreatedAt, &ch.UpdatedAt)
+	if err == sql.ErrNoRows {
+		return Chapter{}, fmt.Errorf("capitulo nao encontrado: %s", id)
+	}
+	if err != nil {
+		return Chapter{}, err
+	}
+	if n, err := strconv.Atoi(number.String); err == nil {
+		ch.Number = n
+	}
+	seriesID = ch.SeriesID
+	if hasConflict.Valid {
+		ch.HasConflict = hasConflict.Bool
+	}
+	if numberAmbiguous.Valid {
+		ch.NumberAmbiguous = numberAmbiguous.Bool
+	}
+
+	if !uploadstate.CanTransitionChapter(uploadstate.ChapterState(ch.State), uploadstate.ChapterScheduled) {
+		return Chapter{}, fmt.Errorf("transicao invalida %s -> scheduled", ch.State)
+	}
+	if ch.HasConflict || ch.NumberAmbiguous {
+		return Chapter{}, fmt.Errorf("não é possível agendar: resolva o conflito de numeração antes")
+	}
+
+	now := time.Now()
+	if _, err = tx.ExecContext(ctx, `UPDATE chapters SET state=$1, scheduled_at=$2, updated_at=$3 WHERE id=$4`,
+		uploadstate.ChapterScheduled, scheduledAt, now, id); err != nil {
+		return Chapter{}, err
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE series SET updated_at=$1 WHERE id=$2`, now, seriesID); err != nil {
+		return Chapter{}, err
+	}
+	if err = tx.Commit(); err != nil {
+		return Chapter{}, err
+	}
+
+	ch.State = string(uploadstate.ChapterScheduled)
+	ch.ScheduledAt = &scheduledAt
+	s.invalidateCache(ctx, seriesID, id)
+	return ch, nil
+}
+
+// PublishScheduled publica todos os capítulos agendados cujo horário já chegou.
+// Chamado periodicamente pelo worker/scheduler. Retorna os capítulos publicados.
+func (s *ChapterService) PublishScheduled(ctx context.Context) ([]Chapter, error) {
+	now := time.Now()
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT c.id, c.series_id, c.number::int, c.title, c.state, c.access, c.public_at, c.scheduled_at, c.has_conflict, c.number_ambiguous, c.created_at, c.updated_at
+		FROM chapters c
+		WHERE c.state=$1 AND c.scheduled_at IS NOT NULL AND c.scheduled_at <= $2
+		FOR UPDATE`, uploadstate.ChapterScheduled, now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	type ref struct {
+		id              string
+		seriesID        string
+		hasConflict     bool
+		numberAmbiguous bool
+	}
+	var refs []ref
+	seriesSet := make(map[string]bool)
+	for rows.Next() {
+		var ch Chapter
+		var pubAt, schedAt sql.NullTime
+		var hasConflict, numberAmbiguous sql.NullBool
+		if err := rows.Scan(&ch.ID, &ch.SeriesID, &ch.Number, &ch.Title, &ch.State, &ch.Access, &pubAt, &schedAt, &hasConflict, &numberAmbiguous, &ch.CreatedAt, &ch.UpdatedAt); err != nil {
+			return nil, err
+		}
+		if hasConflict.Valid && hasConflict.Bool {
+			continue
+		}
+		if numberAmbiguous.Valid && numberAmbiguous.Bool {
+			continue
+		}
+		refs = append(refs, ref{id: ch.ID, seriesID: ch.SeriesID})
+		seriesSet[ch.SeriesID] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+
+	if len(refs) == 0 {
+		return nil, nil
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	for _, r := range refs {
+		if _, err = tx.ExecContext(ctx, `UPDATE chapters SET state=$1, public_at=$2, scheduled_at=NULL, updated_at=$2 WHERE id=$3`,
+			uploadstate.ChapterPublished, now, r.id); err != nil {
+			return nil, err
+		}
+	}
+	for seriesID := range seriesSet {
+		if _, err = tx.ExecContext(ctx, `UPDATE series SET updated_at=$1 WHERE id=$2`, now, seriesID); err != nil {
+			return nil, err
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+
+	out := make([]Chapter, 0, len(refs))
+	for _, r := range refs {
+		out = append(out, Chapter{
+			ID:        r.id,
+			SeriesID:  r.seriesID,
+			State:     string(uploadstate.ChapterPublished),
+			PublicAt:  &now,
+			CreatedAt: now.Format(time.RFC3339),
+			UpdatedAt: now.Format(time.RFC3339),
+		})
+		s.invalidateCache(ctx, r.seriesID, r.id)
+	}
+	for seriesID := range seriesSet {
+		s.invalidateCache(ctx, seriesID, "")
+	}
+	return out, nil
+}
+
+func (s *ChapterService) invalidateCache(ctx context.Context, seriesID, chapterID string) {
 	keys := []string{"series:list:public", "home:series", "series:detail:" + seriesID}
 	if chapterID != "" {
 		keys = append(keys, "chapter:"+chapterID)
@@ -447,19 +666,29 @@ func (s *ChapterService) LookupBySeriesAndNumber(ctx context.Context, seriesSlug
 		return Chapter{}, errors.New("numero deve ser maior que zero")
 	}
 	var ch Chapter
-	var pubAt sql.NullTime
+	var pubAt, schedAt sql.NullTime
+	var hasConflict, numberAmbiguous sql.NullBool
 	err := s.db.QueryRowContext(ctx,
-		`SELECT c.id, c.series_id, c.number::int, c.title, c.state, c.access, c.public_at, c.created_at, c.updated_at
+		`SELECT c.id, c.series_id, c.number::int, c.title, c.state, c.access, c.public_at, c.scheduled_at, c.has_conflict, c.number_ambiguous, c.created_at, c.updated_at
 		 FROM chapters c
 		 JOIN series s ON s.id = c.series_id
 		 WHERE s.slug=$1 AND c.number=$2`,
 		seriesSlug, number,
-	).Scan(&ch.ID, &ch.SeriesID, &ch.Number, &ch.Title, &ch.State, &ch.Access, &pubAt, new(string), new(string))
+	).Scan(&ch.ID, &ch.SeriesID, &ch.Number, &ch.Title, &ch.State, &ch.Access, &pubAt, &schedAt, &hasConflict, &numberAmbiguous, new(string), new(string))
 	if err != nil {
 		return Chapter{}, err
 	}
 	if pubAt.Valid {
 		ch.PublicAt = &pubAt.Time
+	}
+	if schedAt.Valid {
+		ch.ScheduledAt = &schedAt.Time
+	}
+	if hasConflict.Valid {
+		ch.HasConflict = hasConflict.Bool
+	}
+	if numberAmbiguous.Valid {
+		ch.NumberAmbiguous = numberAmbiguous.Bool
 	}
 	return ch, nil
 }

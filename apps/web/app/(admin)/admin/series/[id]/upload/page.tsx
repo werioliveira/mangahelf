@@ -5,120 +5,16 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
   API_URL,
-  apiFetch,
   Badge,
   Btn,
   Icon,
-  Modal,
-  Panel,
   PageHeader,
+  Panel,
   Spinner,
-  Th,
   useToast,
   errMsg,
-  type Tone,
 } from "../../../_components/ui";
-import {
-  createItem,
-  computeParts,
-  putPart,
-  renewParts,
-  completeItem,
-  cancelItem,
-  uploadWithRetry,
-  runPool,
-} from "@/lib/upload";
-
-const MAX_FILE_SIZE = 2 * 1024 * 1024 * 1024; // 2GB
-const MAX_FILES_PER_BATCH = 100;
-const ACCEPTED_EXTENSIONS = [
-  ".zip", ".cbz",
-  ".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tiff", ".tif",
-];
-const REJECTED_EXTENSIONS = [".rar", ".7z"];
-
-type ItemStatus = "queued" | "uploading" | "uploaded" | "processing" | "ready" | "failed";
-
-type QueuedFile = {
-  file: File;
-  itemId: string;
-  chapterHint: string;
-  itemType: "archive" | "image";
-  status: ItemStatus;
-  progress: number;
-  uploadedBytes: number;
-  totalBytes: number;
-  error?: string;
-  abortController?: AbortController;
-};
-
-type UploadBatch = {
-  id: string;
-  series_id: string;
-  user_id: string;
-  status: "uploading" | "processing" | "review" | "published" | "failed";
-  created_at: string;
-  updated_at: string;
-};
-
-const STATUS_LABELS: Record<ItemStatus, string> = {
-  queued: "Na fila",
-  uploading: "Enviando",
-  uploaded: "Enviado",
-  processing: "Processando",
-  ready: "Pronto",
-  failed: "Falhou",
-};
-
-const STATUS_TONES: Record<ItemStatus, Tone> = {
-  queued: "gray",
-  uploading: "sky",
-  uploaded: "green",
-  processing: "amber",
-  ready: "green",
-  failed: "red",
-};
-
-function getItemType(file: File): "archive" | "image" {
-  const ext = "." + file.name.toLowerCase().split(".").pop();
-  return [".zip", ".cbz"].includes(ext) ? "archive" : "image";
-}
-
-function chapterHintOf(file: File): string {
-  return file.name.replace(/\.(zip|cbz|jpg|jpeg|png|webp|gif|bmp|tiff|tif)$/i, "");
-}
-
-function validateFile(file: File): string | null {
-  const ext = "." + file.name.toLowerCase().split(".").pop();
-  if (REJECTED_EXTENSIONS.includes(ext)) {
-    return `Extensão “${ext.toUpperCase()}” não suportada. Use .zip ou .cbz.`;
-  }
-  if (!ACCEPTED_EXTENSIONS.includes(ext)) {
-    return `Tipo não suportado: ${file.name}`;
-  }
-  if (file.size > MAX_FILE_SIZE) return `Arquivo maior que 2 GB: ${file.name}`;
-  return null;
-}
-
-function formatBytes(bytes: number, decimals = 2): string {
-  if (bytes === 0) return "0 Bytes";
-  const k = 1024;
-  const dm = decimals < 0 ? 0 : decimals;
-  const sizes = ["Bytes", "KB", "MB", "GB", "TB"];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
-  return parseFloat((bytes / Math.pow(k, i)).toFixed(dm)) + " " + sizes[i];
-}
-
-function mapBackendStatus(status: string): ItemStatus {
-  switch (status) {
-    case "uploading": return "uploading";
-    case "uploaded": return "uploaded";
-    case "queued": return "queued";
-    case "processing": return "processing";
-    case "ready": return "ready";
-    default: return "failed";
-  }
-}
+import { useUploadStore, ACCEPTED_EXTENSIONS, summarizeBatch, itemName, itemLabel, itemTone } from "@/lib/upload-store";
 
 export default function UploadPage() {
   const { id } = useParams<{ id: string }>();
@@ -129,28 +25,53 @@ export default function UploadPage() {
   const [loadError, setLoadError] = useState("");
   const [seriesTitle, setSeriesTitle] = useState("");
 
-  const [batchId, setBatchId] = useState<string | null>(null);
-  const [items, setItems] = useState<QueuedFile[]>([]);
-  const [batchStatus, setBatchStatus] = useState<UploadBatch["status"]>("uploading");
+  const { batchId, items, addFiles, seriesId: storeSeriesId, clearBatch } = useUploadStore();
 
-  const [sseConnected, setSseConnected] = useState(false);
-  const sseRef = useRef<EventSource | null>(null);
-
-  const [retryModal, setRetryModal] = useState<QueuedFile | null>(null);
-  const [dropActive, setDropActive] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [dropActive, setDropActive] = useState(false);
 
-  const [unloadGuard, setUnloadGuard] = useState(false);
+  // Se o store carrega um lote de outra série (navegação entre séries), limpa
+  // para não reutilizar o batch errado nem mostrar itens antigos.
+  useEffect(() => {
+    if (storeSeriesId && storeSeriesId !== id) clearBatch();
+  }, [storeSeriesId, id, clearBatch]);
+
+  const summary = useMemo(() => summarizeBatch(items), [items]);
+  // bytes ainda sendo enviados (uploading/queued). Após o último byte, libera
+  // o fluxo para a revisão mesmo com o worker ainda processando.
+  const bytesInFlight = summary.uploading > 0 || summary.queued > 0;
+  const allBytesDone = items.length > 0 && !bytesInFlight;
+  // Lote terminal: nada em envio nem em processamento (tudo pronto/failed/cancelled).
+  const batchTerminal = items.length > 0 && summary.pending === 0;
+
+  // Limpa o lote concluído para a tela de upload ficar limpa para um novo envio.
+  // Não dispara enquanto há bytes/processamento em andamento.
+  useEffect(() => {
+    if (batchTerminal) clearBatch();
+  }, [batchTerminal, clearBatch]);
+
+  // Auto-redirect: só dispara se NESTA página vimos um envio em andamento e ele
+  // acabou de terminar. Itens de um lote anterior (já concluídos) não disparam.
+  const redirectedRef = useRef(false);
+  const sawInFlightRef = useRef(false);
+  useEffect(() => {
+    if (bytesInFlight) sawInFlightRef.current = true;
+    if (allBytesDone && sawInFlightRef.current && batchId && !redirectedRef.current) {
+      redirectedRef.current = true;
+      router.push(`/admin/series/${id}/review?batch=${batchId}`);
+    }
+    if (!allBytesDone) redirectedRef.current = false;
+  }, [allBytesDone, bytesInFlight, batchId, id, router]);
 
   const loadSeries = useCallback(async () => {
     try {
-      const res = await fetch(`${API_URL}/admin/series`, { credentials: "include" });
+      const res = await fetch(`${API_URL}/admin/series`, { credentials: "include", headers: { "X-MS-Admin": "1" } });
       if (!res.ok) throw new Error(`Erro ${res.status}`);
       const list = (await res.json()) as Array<{ id: string; title: string }>;
       const found = list.find((s) => s.id === id);
       if (found) setSeriesTitle(found.title);
     } catch (e) {
-      setLoadError(errMsg(e, "Erro ao carregar série"));
+      setLoadError(errMsg(e, "Erro ao carregar serie"));
     } finally {
       setLoading(false);
     }
@@ -160,263 +81,42 @@ export default function UploadPage() {
     loadSeries();
   }, [loadSeries]);
 
-  // SSE: eventos de item e de lote
-  useEffect(() => {
-    if (!batchId) return;
-    const es = new EventSource(`${API_URL}/admin/batches/${batchId}/events`, { withCredentials: true });
-    sseRef.current = es;
-
-    es.onopen = () => setSseConnected(true);
-    es.onerror = () => {
-      setSseConnected(false);
-      es.close();
-    };
-    es.onmessage = (evt) => {
-      try {
-        const data = JSON.parse(evt.data);
-        const status = data.status;
-        if (!status) return;
-        const next = mapBackendStatus(status);
-        const itemKey = data.item_id ?? data.itemId;
-        if (itemKey) {
-          setItems((prev) =>
-            prev.map((f) =>
-              f.itemId === itemKey
-                ? { ...f, status: next, error: next === "failed" ? (data.error ?? data.message ?? undefined) : undefined }
-                : f
-            )
-          );
-        } else {
-          setBatchStatus(status as UploadBatch["status"]);
-        }
-      } catch {}
-    };
-
-    return () => es.close();
-  }, [batchId]);
-
-  // guarda "não saia" enquanto houver envios em andamento
-  useEffect(() => {
-    setUnloadGuard(items.some((i) => i.status === "uploading"));
-  }, [items]);
-
-  useEffect(() => {
-    if (!unloadGuard) return;
-    const onBeforeUnload = (e: BeforeUnloadEvent) => {
-      e.preventDefault();
-      e.returnValue = "";
-    };
-    window.addEventListener("beforeunload", onBeforeUnload);
-    return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [unloadGuard]);
+  const handleAdd = useCallback(
+    (files: FileList | File[]) => {
+      void addFiles(files, id).catch((e) => {
+        toast.show(e instanceof Error ? e.message : "Erro ao adicionar arquivos", false);
+      });
+    },
+    [addFiles, id, toast],
+  );
 
   const stats = useMemo(() => {
-    const uploading = items.filter((i) => i.status === "uploading").length;
-    const ready = items.filter((i) => i.status === "ready" || i.status === "uploaded").length;
-    const failed = items.filter((i) => i.status === "failed").length;
+    const uploading = items.filter((i) => (i.serverStatus ?? i.status) === "uploading").length;
+    const ready = items.filter((i) => (i.serverStatus ?? i.status) === "ready").length;
+    const failed = items.filter((i) => (i.serverStatus ?? i.status) === "failed").length;
     const totalProgress =
       items.length === 0 ? 0 : Math.round(items.reduce((acc, i) => acc + i.progress, 0) / items.length);
     return { uploading, ready, failed, totalProgress };
   }, [items]);
 
-  const canProceedToReview = items.length > 0 && items.some((i) => i.status === "ready");
-  const proceedHint =
-    items.length === 0
-      ? "Adicione arquivos"
-      : stats.uploading > 0
-        ? "Aguardando envios…"
-        : "Aguardando processamento…";
-
-  const createBatch = useCallback(async (): Promise<string> => {
-    if (batchId) return batchId;
-    const res = await apiFetch("/admin/batches", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ series_id: id }),
-    });
-    if (!res.ok) throw new Error((await res.text()) || "Erro ao criar lote");
-    const data = (await res.json()) as { id: string };
-    setBatchId(data.id);
-    setBatchStatus("uploading");
-    return data.id;
-  }, [batchId, id]);
-
-  const addFiles = useCallback(
-    async (files: FileList | File[]) => {
-      const fileArray = Array.from(files);
-      let validFiles = 0;
-      const added: QueuedFile[] = [];
-
-      for (const file of fileArray) {
-        if (file.size === 0 && file.type === "") continue;
-        const err = validateFile(file);
-        if (err) {
-          toast.show(err, false);
-          continue;
-        }
-        added.push({
-          file,
-          itemId: crypto.randomUUID(),
-          chapterHint: chapterHintOf(file),
-          itemType: getItemType(file),
-          status: "queued",
-          progress: 0,
-          uploadedBytes: 0,
-          totalBytes: file.size,
-        });
-        validFiles++;
-      }
-
-      if (validFiles === 0) return;
-      if (items.length + validFiles > MAX_FILES_PER_BATCH) {
-        toast.show(`Limite de ${MAX_FILES_PER_BATCH} arquivos por lote.`, false);
-        return;
-      }
-
-      setItems((prev) => [...prev, ...added]);
-      const effectiveBatchId = await createBatch();
-
-      const concurrency = 4;
-      const queue = added.filter((i) => i.status === "queued");
-      let index = 0;
-      const runNext = () => {
-        if (index >= queue.length) return;
-        const item = queue[index++];
-        processItem(item, effectiveBatchId).finally(() => runNext());
-      };
-      for (let i = 0; i < Math.min(concurrency, queue.length); i++) runNext();
-    },
-    [batchId, createBatch, items.length, toast]
-  );
-
-  // envio de um único arquivo: registro -> partes PUT -> complete
-  const processItem = useCallback(
-    async (item: QueuedFile, batchId: string) => {
-      setItems((prev) =>
-        prev.map((f) => f.itemId === item.itemId ? { ...f, status: "uploading", progress: 0, error: undefined } : f)
-      );
-
-      const controller = new AbortController();
-      setItems((prev) =>
-        prev.map((f) => f.itemId === item.itemId ? { ...f, abortController: controller } : f)
-      );
-
-      try {
-        const created = await createItem(batchId, item.file.name, item.itemType, item.file.size);
-
-        const parts = computeParts(item.file.size, created.partSize);
-        const urlMap = new Map<number, string>();
-        for (const u of created.urls) urlMap.set(u.part, u.url);
-
-        const etags: { part: number; etag: string }[] = [];
-        let uploadedBytes = 0;
-
-        const resolveUrl = async (partNo: number): Promise<string> => {
-          const existing = urlMap.get(partNo);
-          if (existing) return existing;
-          const renewed = await renewParts(batchId, created.itemId, [partNo]);
-          const u = renewed.find((r) => r.part === partNo)?.url;
-          if (!u) throw new Error(`Sem URL para a parte ${partNo}`);
-          urlMap.set(partNo, u);
-          return u;
-        };
-
-        await runPool(parts, 3, async (p) => {
-          if (controller.signal.aborted) throw new DOMException("Aborted", "AbortError");
-          const blob = item.file.slice(p.start, p.end);
-          let url = await resolveUrl(p.part);
-          let etag: string;
-          try {
-            etag = await uploadWithRetry(() => putPart(url, blob, controller.signal));
-          } catch (e: any) {
-            if (e?.status === 403) {
-              url = await resolveUrl(p.part);
-              etag = await putPart(url, blob, controller.signal);
-            } else {
-              throw e;
-            }
-          }
-          etags.push({ part: p.part, etag });
-          uploadedBytes += p.end - p.start;
-          const pct = item.file.size ? Math.round((uploadedBytes / item.file.size) * 100) : 0;
-          setItems((prev) =>
-            prev.map((f) =>
-              f.itemId === item.itemId ? { ...f, progress: pct, uploadedBytes } : f
-            )
-          );
-        });
-
-        if (controller.signal.aborted) throw new DOMException("Aborted", "AbortError");
-
-        etags.sort((a, b) => a.part - b.part);
-        await completeItem(batchId, created.itemId, etags);
-
-        setItems((prev) =>
-          prev.map((f) =>
-            f.itemId === item.itemId
-              ? { ...f, itemId: created.itemId, status: "ready", progress: 100, uploadedBytes: item.totalBytes }
-              : f
-          )
-        );
-      } catch (e) {
-        if (e instanceof DOMException && e.name === "AbortError") return;
-        setItems((prev) =>
-          prev.map((f) =>
-            f.itemId === item.itemId ? { ...f, status: "failed", error: errMsg(e, "Erro ao enviar") } : f
-          )
-        );
-        toast.show(errMsg(e, `Erro no upload de ${item.file.name}`), false);
-      }
-    },
-    [toast]
-  );
-
-  const removeItem = useCallback((itemId: string) => {
-    setItems((prev) => prev.filter((f) => f.itemId !== itemId));
-  }, []);
-
-  const cancelItemUpload = useCallback(async (item: QueuedFile) => {
-    try {
-      if (batchId) await cancelItem(batchId, item.itemId);
-    } catch {}
-    item.abortController?.abort();
-    removeItem(item.itemId);
-  }, [batchId]);
-
-  const retryUpload = useCallback((item: QueuedFile) => {
-    setRetryModal(null);
-    setItems((prev) =>
-      prev.map((f) =>
-        f.itemId === item.itemId ? { ...f, status: "queued", progress: 0, uploadedBytes: 0, error: undefined, abortController: undefined } : f
-      )
-    );
-    const reset = items.find((f) => f.itemId === item.itemId);
-    if (reset) processItem(reset, batchId!);
-  }, [batchId, items, processItem]);
-
   const handleFileInput = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
       if (e.target.files && e.target.files.length > 0) {
-        addFiles(e.target.files);
+        handleAdd(e.target.files);
         e.target.value = "";
       }
     },
-    [addFiles]
+    [handleAdd],
   );
 
   const onDrop = useCallback(
     (e: React.DragEvent) => {
       e.preventDefault();
       setDropActive(false);
-      if (e.dataTransfer.files.length > 0) addFiles(e.dataTransfer.files);
+      if (e.dataTransfer.files.length > 0) handleAdd(e.dataTransfer.files);
     },
-    [addFiles]
+    [handleAdd],
   );
-
-  const handleRetrySubmit = () => {
-    if (!retryModal) return;
-    retryUpload(retryModal);
-  };
 
   if (loading)
     return (
@@ -430,7 +130,7 @@ export default function UploadPage() {
       <div className="mx-auto max-w-7xl py-16 text-center">
         <p className="text-slate-300">{loadError}</p>
         <Link href="/admin/series" className="text-sm text-indigo-300 hover:text-indigo-200">
-          Voltar para as séries
+          Voltar para as series
         </Link>
       </div>
     );
@@ -438,21 +138,21 @@ export default function UploadPage() {
   return (
     <div className="mx-auto max-w-7xl space-y-6 pb-8" onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
       <nav className="flex items-center gap-2 text-xs text-slate-500">
-        <Link href="/admin/series" className="hover:text-indigo-300">Séries</Link>
+        <Link href="/admin/series" className="hover:text-indigo-300">Series</Link>
         <span aria-hidden="true">/</span>
         <Link href={`/admin/series/${id}`} className="hover:text-indigo-300">
-          {seriesTitle || "Série"}
+          {seriesTitle || "Serie"}
         </Link>
         <span aria-hidden="true">/</span>
-        <span className="text-indigo-300">Upload de capítulos</span>
+        <span className="text-indigo-300">Upload de capitulos</span>
       </nav>
 
       <PageHeader
-        title="Upload de capítulos"
-        subtitle={`Envie ZIP/CBZ ou imagens para ${seriesTitle || ""}. O número do capítulo é detectado pelo nome do arquivo (.cbz/.zip) e confirmado na revisão. O processamento é automático após o upload.`}
+        title="Upload de capitulos"
+        subtitle={`Envie ZIP/CBZ ou imagens para ${seriesTitle || ""}. O lote e criado ao adicionar arquivos e voce e direcionado automaticamente para a revisao; os envios continuam em segundo plano.`}
         action={
           <Btn onClick={() => router.push(`/admin/series/${id}`)} className="hidden sm:inline-flex">
-            Voltar para a série
+            Voltar para a serie
           </Btn>
         }
       />
@@ -503,7 +203,6 @@ export default function UploadPage() {
 
         {items.length > 0 && (
           <>
-            {/* Resumo do lote */}
             <div className="bg-white/5 rounded-xl p-4 border border-white/10 mb-4">
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
                 <div>
@@ -534,174 +233,95 @@ export default function UploadPage() {
               </div>
             </div>
 
-            {/* Lista de arquivos */}
-            <div className="overflow-x-auto border border-white/5 rounded-xl mb-4">
-              <table className="w-full text-left">
-                <thead>
-                  <tr className="border-b border-white/5">
-                    <Th className="w-10 text-center">#</Th>
-                    <Th>Arquivo</Th>
-                    <Th className="sm:hidden text-center">Tipo</Th>
-                    <Th className="text-right w-24 sm:hidden">Tamanho</Th>
-                    <Th className="text-center w-28">Progresso</Th>
-                    <Th className="text-center w-20">Status</Th>
-                    <Th className="text-right w-32">Ações</Th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-white/5">
-                  {items.map((f, idx) => {
-                    const tone = STATUS_TONES[f.status];
-                    return (
-                      <tr key={f.itemId} className="group hover:bg-white/5 transition-colors">
-                        <td className="py-4 text-center">
-                          <span className="inline-flex items-center justify-center h-6 w-6 rounded bg-white/10 text-[10px] font-bold text-slate-300">
-                            {idx + 1}
-                          </span>
-                        </td>
-                        <td className="py-4">
-                          <div className="flex items-center gap-3">
-                            <div className="w-8 h-8 rounded bg-white/10 flex items-center justify-center shrink-0">
-                              <Icon name={f.itemType === "archive" ? "layers" : "book"} className="h-4 w-4 text-slate-400" />
-                            </div>
-                            <div className="min-w-0 flex-1">
-                              <div className="text-sm font-medium text-slate-200 truncate" title={f.file.name}>
-                                {f.file.name}
-                              </div>
-                              <div className="text-xs text-slate-500 truncate" title={f.chapterHint}>
-                                {f.chapterHint}
-                              </div>
-                            </div>
-                          </div>
-                        </td>
-                        <td className="py-4 text-center sm:hidden">
-                          <Badge tone={f.itemType === "archive" ? "violet" : "green"}>
-                            {f.itemType === "archive" ? "Arquivo" : "Imagem"}
-                          </Badge>
-                        </td>
-                        <td className="py-4 text-right font-mono text-xs text-slate-300 sm:hidden">
-                          {formatBytes(f.totalBytes)}
-                        </td>
-                        <td className="py-4 text-center">
-                          <div className="w-24 h-2 rounded-full bg-white/10 overflow-hidden">
-                            <div
-                              className={`h-full rounded-full transition-[width] duration-300 ${
-                                f.status === "uploading"
-                                  ? "bg-indigo-500 animate-pulse"
-                                  : f.status === "failed"
-                                    ? "bg-red-500/30"
-                                    : "bg-emerald-500"
-                              }`}
-                              style={{ width: `${f.progress}%` }}
-                            />
-                          </div>
-                          <div className="text-xs font-mono text-slate-400 mt-1">{f.progress}%</div>
-                        </td>
-                        <td className="py-4 text-center">
-                          <Badge tone={tone}>{STATUS_LABELS[f.status]}</Badge>
-                        </td>
-                        <td className="py-4 text-right">
-                          <div className="flex items-center justify-end gap-1">
-                            {f.status === "failed" && (
-                              <button
-                                onClick={() => setRetryModal(f)}
-                                className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-red-500/10 hover:text-red-300"
-                                title="Tentar novamente"
-                                aria-label={`Tentar novamente ${f.file.name}`}
-                              >
-                                <Icon name="alert" className="h-4 w-4" />
-                              </button>
-                            )}
-                            {f.status === "uploading" && (
-                              <button
-                                onClick={() => cancelItemUpload(f)}
-                                className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-red-500/10 hover:text-red-300"
-                                title="Cancelar upload"
-                                aria-label={`Cancelar upload de ${f.file.name}`}
-                              >
-                                <Icon name="x" className="h-4 w-4" />
-                              </button>
-                            )}
-                            <button
-                              onClick={() => removeItem(f.itemId)}
-                              className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-red-500/10 hover:text-red-300"
-                              title="Remover"
-                              aria-label={`Remover ${f.file.name}`}
-                            >
-                              <Icon name="trash" className="h-4 w-4" />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-
-            <div className="mt-4 pt-4 border-t border-white/5 flex flex-wrap items-center justify-between gap-4">
+            <div className="flex flex-wrap items-center justify-between gap-4">
               <div className="flex items-center gap-3 text-sm text-slate-400">
-                <Badge tone="sky">{stats.uploading} enviando</Badge>
-                <Badge tone="green">{stats.ready} pronto(s)</Badge>
-                {stats.failed > 0 && <Badge tone="red">{stats.failed} falho(s)</Badge>}
+                <Badge tone="sky">{summary.uploading + summary.queued} enviando</Badge>
+                <Badge tone="amber">{summary.processing} processando</Badge>
+                <Badge tone="green">{summary.ready} pronto(s)</Badge>
+                {summary.failed > 0 && <Badge tone="red">{summary.failed} falho(s)</Badge>}
               </div>
               <div className="flex gap-2">
                 <Btn
                   variant="ghost"
                   onClick={() => router.push(`/admin/series/${id}`)}
-                  disabled={stats.uploading > 0}
-                  title={stats.uploading > 0 ? "Finalize os envios antes de sair" : undefined}
+                  disabled={bytesInFlight}
+                  title={bytesInFlight ? "Finalize os envios antes de sair" : undefined}
                 >
                   Cancelar lote
                 </Btn>
-                <Btn
-                  onClick={() => batchId && router.push(`/admin/series/${id}/review?batch=${batchId}`)}
-                  disabled={!canProceedToReview}
-                  title={!canProceedToReview ? proceedHint : undefined}
-                  aria-disabled={!canProceedToReview}
-                >
-                  {canProceedToReview ? "Ir para Revisão" : proceedHint}
-                </Btn>
+                {batchId ? (
+                  <Btn
+                    onClick={() => router.push(`/admin/series/${id}/review?batch=${batchId}`)}
+                    disabled={bytesInFlight}
+                    title={bytesInFlight ? "Aguarde o envio dos arquivos terminar" : undefined}
+                  >
+                    {bytesInFlight ? `Enviando ${summary.uploading + summary.queued}…` : "Ir para Revisão"}
+                  </Btn>
+                ) : null}
               </div>
             </div>
 
-            <p className="text-xs text-slate-500">
-              {canProceedToReview ? "Ao menos um capítulo está pronto. Na revisão você confirma o número e o título antes de publicar." : ""}
-            </p>
-
-            <div className="flex items-center gap-2 text-xs text-slate-500 mt-2">
-              <span className={`h-2 w-2 rounded-full ${sseConnected ? "bg-emerald-400" : "bg-red-400"}`} />
-              <span>{sseConnected ? "Conectado (SSE)" : "Desconectado"}</span>
+            {/* stepper do lote */}
+            <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
+              <ol className="flex flex-wrap items-center gap-2 text-xs">
+                {(["Enviando", "Enviado", "Na fila", "Processando", "Pronto"] as const).map((label, i) => {
+                  const activeIdx = bytesInFlight ? 0 : summary.processing > 0 ? 3 : summary.ready > 0 ? 4 : 1;
+                  const done = i < activeIdx;
+                  const active = i === activeIdx;
+                  return (
+                    <li key={label} className="flex items-center gap-1.5">
+                      <span className={done ? "text-emerald-400" : active ? "text-sky-300" : "text-slate-600"}>
+                        {done ? "●" : active ? "◐" : "○"}
+                      </span>
+                      <span className={active ? "text-slate-200" : "text-slate-500"}>{label}</span>
+                      {i < 4 && <span className="text-slate-700">›</span>}
+                    </li>
+                  );
+                })}
+              </ol>
+              <p className="mt-2 text-xs text-slate-400" aria-live="polite">
+                {allBytesDone
+                  ? summary.failed > 0
+                    ? `Arquivos enviados. ${summary.failed} falhou(ram) no processamento.`
+                    : "Arquivos enviados. Processando no servidor…"
+                  : "Enviando arquivos…"}
+              </p>
             </div>
+
+            {/* lista resumida por arquivo */}
+            <ul className="space-y-1.5">
+              {items.map((it) => (
+                <li key={it.itemId} className="flex items-center gap-2 rounded-lg bg-white/[0.03] px-3 py-1.5 text-xs">
+                  <span className="min-w-0 flex-1 truncate text-slate-300" title={itemName(it)}>{itemName(it)}</span>
+                  <span className="shrink-0 text-slate-500">{itemLabel(it)}</span>
+                  <span className="h-1.5 w-16 shrink-0 overflow-hidden rounded-full bg-white/10">
+                    <span
+                      className={`block h-full rounded-full ${itemTone(it) === "sky" ? "bg-sky-500 animate-pulse" : "bg-emerald-500"}`}
+                      style={{ width: `${it.progress}%` }}
+                    />
+                  </span>
+                </li>
+              ))}
+            </ul>
+
+            <p className="text-xs text-slate-500">
+              {summary.ready > 0
+                ? "Ao menos um capítulo está pronto. Na revisão você confirma o número e o título antes de publicar."
+                : allBytesDone
+                  ? "O processamento continua na revisão; você será levado para lá automaticamente."
+                  : ""}
+            </p>
           </>
         )}
+
+        <p className="text-xs text-slate-500">
+          {items.length === 0
+            ? "Adicione arquivos para criar o lote e iniciar os envios. Voce pode trocar de pagina: a bandeja inferior mostra o progresso e os envios continuam."
+            : ""}
+        </p>
+
+        {toast.node}
       </Panel>
-
-      {retryModal && (
-        <Modal
-          title="Erro no upload"
-          onClose={() => setRetryModal(null)}
-          footer={
-            <>
-              <Btn variant="ghost" onClick={() => setRetryModal(null)}>
-                Cancelar
-              </Btn>
-              <Btn variant="danger" onClick={() => removeItem(retryModal.itemId)}>
-                Remover arquivo
-              </Btn>
-              <Btn onClick={handleRetrySubmit}>Tentar novamente</Btn>
-            </>
-          }
-        >
-          <p className="text-sm text-slate-300">
-            O upload de <strong className="text-white">{retryModal.file.name}</strong> falhou.
-          </p>
-          {retryModal.error && (
-            <p className="mt-2 text-sm text-red-300 font-mono">{retryModal.error}</p>
-          )}
-        </Modal>
-      )}
-
-      {toast.node}
     </div>
   );
 }

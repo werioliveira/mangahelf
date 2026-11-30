@@ -17,6 +17,7 @@ import (
 	"github.com/mangashelf/mangashelf/internal/config"
 	"github.com/mangashelf/mangashelf/internal/observability"
 	"github.com/mangashelf/mangashelf/internal/reaper"
+	"github.com/mangashelf/mangashelf/internal/services"
 	"github.com/mangashelf/mangashelf/internal/ports"
 )
 
@@ -98,6 +99,30 @@ func main() {
 		slog.Info("reaper: servidor de métricas ouvindo", "addr", addr)
 		if err := http.ListenAndServe(addr, mux); err != nil {
 			slog.Error("reaper: servidor de métricas falhou", "err", err)
+		}
+	}()
+
+	// Scheduler de capítulos agendados: publica automaticamente os que chegaram ao horário.
+	chapterSvc := services.NewChapterService(db, nil, st)
+	schedInterval := mustDuration(os.Getenv("SCHEDULER_INTERVAL"), 1*time.Minute)
+	go func() {
+		slog.Info("scheduler de capítulos agendados iniciado", "interval", schedInterval)
+		t := time.NewTicker(schedInterval)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				published, err := chapterSvc.PublishScheduled(ctx)
+				if err != nil {
+					slog.Warn("scheduler: falha ao publicar agendados", "err", err)
+					continue
+				}
+				if len(published) > 0 {
+					slog.Info("scheduler: capítulos publicados", "count", len(published))
+				}
+			}
 		}
 	}()
 

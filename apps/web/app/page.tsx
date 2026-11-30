@@ -49,9 +49,12 @@ export default async function HomePage() {
   const updates = await Promise.all(
     apiSeries.slice(0, 16).map(async (s) => {
       const chapters = (await listChaptersBySeries(s.id)) ?? [];
+      // Ordena por número (desc) para exibir os capítulos mais altos primeiro,
+      // independentemente da ordem de upload/criação.
+      const byNumber = [...chapters].sort((a, b) => b.number - a.number);
       return {
         series: mapApiToSeries(s),
-        chapters: chapters.slice(0, 3).map((ch, i) => ({
+        chapters: byNumber.slice(0, 3).map((ch, i) => ({
           number: ch.number,
           ago: relativeTime(ch.created_at),
           isNew: i === 0,

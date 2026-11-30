@@ -1,0 +1,55 @@
+# Regras Semgrep - Go (anti-escalacao / autorizacao)
+#
+# Evita que privilegios sejam concedidos/verificados fora do modelo authz
+# (EscalationGuard + authz.Can com authz.Perm constantes).
+
+rules:
+  - id: go.authz.no-role-field-check
+    languages: [go]
+    message: "Nunca verifique papel/role diretamente. Use authz.Can(ctx, subj, perm, scope) com uma constante authz.Perm."
+    severity: ERROR
+    pattern-either:
+      - pattern: $U.Role == $X
+      - pattern: $U.Role != $X
+      - pattern: $U.IsAdmin
+      - pattern: $U.IsVIP
+      - pattern: $U.IsStaff
+      - pattern: $U.HasRole(...)
+    paths:
+      include: ["**/*.go"]
+      exclude: ["**/internal/authz/**"]
+
+  - id: go.authz.no-string-literal-perm
+    languages: [go]
+    message: "Use constantes authz.Perm (ex: authz.SeriesManage), nao string literal, em authz.Can."
+    severity: ERROR
+    pattern: $A.Can($CTX, $S, "...", $SC)
+    paths:
+      include: ["**/*.go"]
+      exclude: ["**/internal/authz/**"]
+
+  - id: go.authz.admin-route-require
+    languages: [go]
+    message: "Rotas sob /admin/* devem usar authz.Require(perm, ...) (nao Public/Authenticated sozinhos)."
+    severity: ERROR
+    pattern: authzRouter.HandlePolicy($M, "/admin/*", authz.Public(), $H)
+    paths:
+      include: ["**/internal/adapters/httpapi/**", "**/cmd/api/**"]
+
+  - id: go.authz.no-direct-role-mutation
+    languages: [go]
+    message: "Não insira/atualize/exclua user_roles, role_permissions ou user_overrides diretamente. Use o EscalationGuard (AssignRole/RemoveRole/CreateRole/UpdateRole)."
+    severity: ERROR
+    pattern-either:
+      - pattern: $DB.Exec($CTX, "INSERT INTO user_roles ...", ...)
+      - pattern: $DB.Exec($CTX, "INSERT INTO role_permissions ...", ...)
+      - pattern: $DB.Exec($CTX, "INSERT INTO user_overrides ...", ...)
+      - pattern: $DB.Exec($CTX, "UPDATE user_roles ...", ...)
+      - pattern: $DB.Exec($CTX, "DELETE FROM user_roles ...", ...)
+      - pattern: $TX.Exec($CTX, "INSERT INTO user_roles ...", ...)
+      - pattern: $TX.Exec($CTX, "INSERT INTO role_permissions ...", ...)
+      - pattern: $TX.Exec($CTX, "UPDATE user_roles ...", ...)
+      - pattern: $TX.Exec($CTX, "DELETE FROM user_roles ...", ...)
+    paths:
+      include: ["**/internal/**", "**/cmd/**"]
+      exclude: ["**/internal/authz/escalation.go", "**/internal/authz/**_test.go", "**/migrations/**"]

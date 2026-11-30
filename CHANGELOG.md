@@ -16,12 +16,53 @@
 - Módulo de autenticação reforçado: passkeys/WebAuthn (`internal/auth/passkey.go`, `webauthn.go` renomeado), reautenticação (`reauth.go`), recovery codes (`recovery.go`), remoção do `internal/auth/http.go` obsoleto
 - Componentes frontend: `Countdown`, `ProfileDropdown`, `SeriesCover`, `reauth-modal`, `recovery-codes-display`; páginas `account/`, `auth/logout/`, `auth/passkey/`, `setup/`, `admin/audit/`, `admin/roles/`
 - `Th` (ui.tsx) passa a aceitar `className` opcional (usado nas tabelas de upload/revisão)
+- Migrações de progresso/estados editoriais/agendamento:
+  - `0021_editorial_state`: colunas `has_conflict`, `number_ambiguous` em `chapters`
+  - `0022_upload_progress`: coluna `uploaded_bytes` em `upload_items` + índice
+  - `0023_chapter_scheduling`: coluna `scheduled_at` em `chapters` + índice
+  - `0024_upload_item_progress`: colunas `pages_total`, `pages_done`, `heartbeat_at`, `error_code` em `upload_items` + índice de heartbeat
+- `internal/uploadstate`: `CanTransitionChapter`/`TransitionChapter` (eixo editorial)
+- `internal/services/chapter.go`: `Publish`, `Unpublish`, `PublishBatch`, `Schedule`, `PublishScheduled` (publicação/agendamento transacional)
+- `internal/services/chapter_edit.go` + rotas: `ResolveConflict`, `AddPage`, `ReplacePage`, `DeletePage`, `SetCover` (`maxPageEditBytes = 100 MB`)
+- `internal/services/chapter_order.go`: `NeedsAttention`, `ReorderPages` (ordenação por `page_number`, sem mover arquivos)
+- `internal/services/admin.go`: `UpdateChapterAdmin` aceita `scheduled_at` (RFC3339 futuro força `state='scheduled'`); acesso `early` sem `public_at` agenda `now()+1h`
+- `cmd/api`: `GET /readyz` público (checks `db`/`storage`/`redis`, bypass em `setupRequiredMiddleware`)
+- `cmd/reaper`: goroutine scheduler que publica capítulos `scheduled` vencidos (`SCHEDULER_INTERVAL`, default 1m)
+- Endpoints de lote/upload (aditivos):
+  - `GET /admin/batches/{id}` (lote + itens com `uploaded_bytes`, `chapter_id`, `pages_total/done`, `heartbeat_at`, `error_code`)
+  - `GET /admin/series/{id}/batches?active=true` (lotes não-terminais da série)
+  - `POST /admin/batches/{id}/items/{item}/retry` (reprocessa item `failed` → `queued`)
+  - `POST /admin/batches/{id}/items/{item}/progress` (bytes enviados, idempotente)
+  - Snapshot SSE (`/events`) passa a incluir `chapter_id`, `pages_total/done`, `error_code`, `heartbeat_at`
+- Worker (`upload_process.go`): emite `heartbeat_at`, `pages_total` (pós-extração) e `pages_done` (por página); `markFailed` grava `error_code`
+- Frontend — store de upload (`lib/upload-store.tsx`):
+  - Hidratação do servidor: `hydrateBatch`, `hydrateActiveBatchForSeries`, `retryServerItem`
+  - Derivação de estado do lote: `summarizeBatch` (`uploading|processing|needs_attention|done` + contadores), `isStuck`, `hasBytesInFlight`, `itemName`
+  - SSE `onItem` com novos campos; `beforeunload` restringido a bytes em envio
+- Frontend — revisão (`admin/series/[id]/review`):
+  - `PendingItemCard` (stepper Enviando→Enviado→Na fila→Processando→Pronto, barra, Cancelar/Retry, aviso de item preso)
+  - Refetch de capítulos disparado por SSE (signature) + re-hidratação a cada 3s + fallback lento
+  - Toast "Capítulo X pronto para revisar" e seleção automática do primeiro pronto
+  - Resumo do lote no painel de detalhe quando nada selecionado; estados vazios contextuais
+  - Checkboxes + "Todos" + barra "Publicar (N)" (publicação por seleção)
+- Frontend — upload (`admin/series/[id]/upload`): stepper do lote, texto "Arquivos enviados. Processando no servidor…", auto-redirect ao fim dos bytes, botão "Ir para Revisão" liberado sem bytes em flight
+- Frontend — indicador global `GlobalUploadIndicator` no header do admin ("Upload: X enviando, Y processando" com link para a revisão)
+- Aba `admin/chapters`: ações em lote (`POST /admin/chapters/bulk` `{ids, action}` delete|publish|unpublish), filtros (acesso/conflito/ordenação), badge "Conflito", agendamento (`datetime-local` "Publicar em") e reordenação de páginas no modal de edição (↑/↓ + `PUT .../pages/order`)
+- Título automático de capítulo (`"Capítulo " + número`) e home ordenando capítulos por número (desc) antes de exibir
 
 ### Atualizado
-- Admin séries: exibe `publication_status` (rascunho/agendado/publicado/removido) em vez de `status` na listagem; campo adicionado ao `SeriesAdmin` e query
+- Worker e reaper recompilados com código atualizado (heartbeat/páginas ativos); nenhum container/volume afetado
 - Upload de capa: `CoverUploader` integrado à página de edição de série (`cover_storage_key` no Form); CSRF token pré-buscado em `client-layout.tsx` para presign sem 403
 - Frontend: guards de `src` vazio em `HeroCarousel` e `RankRow` para evitar warnings de imagem
 - Admin séries: `Series` type import corrigido na página de edição
+- Revisão: `showPublished` inicia `false` (publicados ocultos por padrão); pré-seleção apenas de capítulos pendentes (nunca pré-seleciona um publicado)
+- Revisão: polling sempre ativo (curto com atividade, espaçado ocioso) + reconciliação dos pendentes com os capítulos carregados (some card quando o capítulo já existe)
+- Bandeja de transferências (`UploadTray`): visível na revisão como único indicador de progresso; filtra por `serverStatus` (esconde `ready`/`cancelled`)
+- Upload: status local pós-envio passa a `uploaded` ("Enviado. Aguardando processamento") em vez de `ready`; contadores alinhados ao `serverStatus`
+- Upload: limpa o lote terminal (sem envio/processamento) e o lote de outra série, deixando a tela limpa para novo envio
+- `beforeunload` dispara apenas enquanto há bytes em envio (não durante o processamento do worker)
+- `catalog.go` `lookupChapter` retorna `public_at`; página do capítulo distingue "Acesso Antecipado" (early com `public_at` futuro) de "Conteúdo VIP"
+- Capítulos com acesso antecipado: ao zerar o contador, o cadeado/"Disponível agora" some (fica igual aos demais capítulos) — `Countdown` retorna `null` e inclui o cadeado
 
 ### Corrigido
 - Review de capítulos (`admin/series/[id]/review`): bloco de detalhe reescrito (JSX balanceado) — build `next build` volta a passar (27 páginas)
@@ -32,6 +73,13 @@
 - Extração do número do capítulo prioriza o nome do arquivo enviado (`.cbz/.zip`); nomes internos das imagens só como fallback
 - Migração `runMigrations` genérica (aplica qualquer `migrations/*` com `up.sql`); `0020` normaliza `status='pending'`→`'uploading'`
 - Casts `::int` para `chapters.number` (numeric) em `chapter.go` e `admin.go`
+- Review 500 (`admin/series/[id]/review`): resolvido após restart limpando cache stale (rota 200/307)
+- `upload-store.ts` → `.tsx` (JSX no provider)
+- Auto-redirect do upload não dispara mais com itens de lote anterior (só após envio em andamento nesta página)
+- Duplicação "processando" + capítulo pronto na lista: cards pendentes reconciliados com capítulos carregados (por `chapterId`) + re-hidratação periódica via `GET /batch`
+- Publicação por checkbox: "Publicar (N)" usa `checkedIds` (antes só o botão de detalhe publicava)
+- Capítulos em upload não apareciam na revisão: polling/hidratação garantem que apareçam sem F5
+- Mensagem "exclusivo para VIP" incorreta em capítulos early: `lookupChapter` retorna `public_at` e a página distingue acesso antecipado de VIP
 
 ### Segurança
 - Login: recusa autenticação por senha quando `password_hash` é NULL (contas apenas OIDC/social); qualquer senha deixava entrar

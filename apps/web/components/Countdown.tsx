@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { Lock } from "lucide-react";
 
 export function Countdown({ to }: { to: string }) {
   const [remaining, setRemaining] = useState("");
@@ -10,7 +11,7 @@ export function Countdown({ to }: { to: string }) {
     const tick = () => {
       const diff = target - Date.now();
       if (diff <= 0) {
-        setRemaining("Disponível agora");
+        setRemaining("");
         return;
       }
       const h = Math.floor(diff / 3600000);
@@ -25,5 +26,11 @@ export function Countdown({ to }: { to: string }) {
     return () => clearInterval(id);
   }, [to]);
 
-  return <span className="text-[10px] text-amber-300">{remaining}</span>;
+  if (!remaining) return null;
+  return (
+    <span className="flex items-center gap-1.5">
+      <Lock className="h-3 w-3 text-amber-400" aria-hidden="true" />
+      <span className="text-[10px] text-amber-300">{remaining}</span>
+    </span>
+  );
 }

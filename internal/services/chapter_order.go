@@ -29,17 +29,19 @@ type ReviewPage struct {
 
 // ChapterReview é um capítulo com páginas e avisos para a tela de revisão.
 type ChapterReview struct {
-	ID             string       `json:"id"`
-	SeriesID       string       `json:"series_id"`
-	Number         float64      `json:"number"`
-	Title          string       `json:"title"`
-	State          string       `json:"state"`
-	Access         string       `json:"access"`
-	Version        string       `json:"version"`
-	PageCount      int          `json:"page_count"`
-	Warnings       []string     `json:"warnings"`
-	NeedsAttention bool         `json:"needs_attention"`
-	Pages          []ReviewPage `json:"pages"`
+	ID              string       `json:"id"`
+	SeriesID        string       `json:"series_id"`
+	Number          float64      `json:"number"`
+	Title           string       `json:"title"`
+	State           string       `json:"state"`
+	Access          string       `json:"access"`
+	Version         string       `json:"version"`
+	PageCount       int          `json:"page_count"`
+	Warnings        []string     `json:"warnings"`
+	NeedsAttention  bool         `json:"needs_attention"`
+	HasConflict     bool         `json:"has_conflict"`
+	NumberAmbiguous bool         `json:"number_ambiguous"`
+	Pages           []ReviewPage `json:"pages"`
 }
 
 // PageOrder é um item do corpo do PUT de reordenação.
@@ -52,9 +54,9 @@ type PageOrder struct {
 // A ordem vive exclusivamente no banco (chapter_pages.page_number); reordenar
 // nunca move arquivos no storage.
 type ChapterOrderService struct {
-	db         *sql.DB
-	imgBase    string
-	s3Bucket   string
+	db       *sql.DB
+	imgBase  string
+	s3Bucket string
 }
 
 // NewChapterOrderService cria o serviço de ordenação.
@@ -88,7 +90,7 @@ func (s *ChapterOrderService) ListForSeries(ctx context.Context, seriesID string
 	}
 
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT c.id, c.series_id, c.number, c.title, c.state, c.access, c.updated_at
+		SELECT c.id, c.series_id, c.number, c.title, c.state, c.access, c.updated_at, c.has_conflict, c.number_ambiguous
 		FROM chapters c
 		WHERE c.series_id=$1
 		ORDER BY c.number ASC, c.created_at ASC`, seriesID)
@@ -101,7 +103,7 @@ func (s *ChapterOrderService) ListForSeries(ctx context.Context, seriesID string
 	for rows.Next() {
 		var ch ChapterReview
 		var updated time.Time
-		if err := rows.Scan(&ch.ID, &ch.SeriesID, &ch.Number, &ch.Title, &ch.State, &ch.Access, &updated); err != nil {
+		if err := rows.Scan(&ch.ID, &ch.SeriesID, &ch.Number, &ch.Title, &ch.State, &ch.Access, &updated, &ch.HasConflict, &ch.NumberAmbiguous); err != nil {
 			return nil, err
 		}
 		ch.Version = updated.UTC().Format(time.RFC3339Nano)
@@ -173,7 +175,7 @@ func (s *ChapterOrderService) ListForSeries(ctx context.Context, seriesID string
 					fmt.Sprintf("Faltam capítulos entre %s e %s", formatNumber(prev.Number), formatNumber(ch.Number)))
 			}
 		}
-		ch.NeedsAttention = len(ch.Warnings) > 0
+		ch.NeedsAttention = len(ch.Warnings) > 0 || ch.HasConflict || ch.NumberAmbiguous
 	}
 
 	return chapters, nil

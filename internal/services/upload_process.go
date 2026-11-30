@@ -39,8 +39,8 @@ const (
 	uploadMaxZipFiles        = 2000
 	uploadMaxUnpacked        = uint64(2 * 1024 * 1024 * 1024) // 2 GB
 	uploadMaxZipRatio        = 1000
-	uploadMaxArchiveEntry    = uint64(100 * 1024 * 1024)      // 100 MB por entrada
-	uploadMaxPageTotalPixels = 100 * 1024 * 1024              // 100 MP
+	uploadMaxArchiveEntry    = uint64(100 * 1024 * 1024) // 100 MB por entrada
+	uploadMaxPageTotalPixels = 100 * 1024 * 1024         // 100 MP
 	uploadMaxPageDimension   = 65535
 	uploadThumbMaxPixels     = 400
 	uploadThumbJPEGQuality   = 82
@@ -49,9 +49,9 @@ const (
 var uploadChapterNumberRe = regexp.MustCompile(`(?i)(?:cap(?:[íi]tulo)?|chapter|ch|ep)[\s.#]+(\d+(?:\.\d+)?)`)
 
 var uploadJunkNames = map[string]bool{
-	"__macosx":  true,
-	".ds_store": true,
-	"thumbs.db": true,
+	"__macosx":    true,
+	".ds_store":   true,
+	"thumbs.db":   true,
 	"desktop.ini": true,
 }
 
@@ -73,20 +73,20 @@ type uploadBatchInfo struct {
 }
 
 type uploadPageInfo struct {
-	Name         string
-	ContentType  string
-	Width        int
-	Height       int
-	Data         []byte
-	Hash         string
-	Size         int64
-	ThumbData    []byte
-	ThumbHash    string
-	ThumbSize    int64
-	ThumbWidth   int
-	ThumbHeight  int
-	Warning      string
-	Format       string
+	Name        string
+	ContentType string
+	Width       int
+	Height      int
+	Data        []byte
+	Hash        string
+	Size        int64
+	ThumbData   []byte
+	ThumbHash   string
+	ThumbSize   int64
+	ThumbWidth  int
+	ThumbHeight int
+	Warning     string
+	Format      string
 }
 
 type skippedEntry struct {
@@ -113,6 +113,7 @@ func ProcessItem(db sqlDB, st ports.MultipartStorage, itemID string) error {
 	if err := transitionItemStatus(db, item.ID, uploadstate.ItemProcessing); err != nil {
 		return fmt.Errorf("marcar processando: %w", err)
 	}
+	setHeartbeat(db, item.ID)
 
 	rc, err := st.Get(ctx, item.StorageKey)
 	if err != nil {
@@ -164,6 +165,7 @@ func ProcessItem(db sqlDB, st ports.MultipartStorage, itemID string) error {
 		_ = markFailed(db, item.ID, "arquivo sem imagens válidas")
 		return errors.New("arquivo sem imagens válidas")
 	}
+	setPagesTotal(db, item.ID, len(pages))
 
 	for i := range pages {
 		pages[i].Hash = fileHash
@@ -185,11 +187,11 @@ func ProcessItem(db sqlDB, st ports.MultipartStorage, itemID string) error {
 		}
 	}
 
-	title := item.OriginalName
+	title := "Capítulo " + strconv.Itoa(number)
 	if result.Ambiguous {
 		title += " (revisar)"
 	} else if conflict {
-		title = fmt.Sprintf("%s (número duplicado - renumerado para %d)", item.OriginalName, number)
+		title = fmt.Sprintf("Capítulo %d (número duplicado - renumerado)", number)
 	} else if !used && result.Number <= 0 {
 		title = "Capítulo " + strconv.Itoa(number) + " (número não detectado)"
 	}
@@ -202,16 +204,13 @@ func ProcessItem(db sqlDB, st ports.MultipartStorage, itemID string) error {
 	defer tx.Rollback()
 
 	var chapterID string
-	state := "draft"
-	if conflict {
-		state = "conflict"
-	}
+	state := "needs_review"
 	firstKey := pageStorageKey(batch.SeriesID, number, 1, pages[0].Hash, pages[0].Name)
 	if err := tx.QueryRowContext(ctx,
-		`INSERT INTO chapters (series_id, number, title, state, access, storage_key, upload_item_id, updated_at)
-		 VALUES ($1, $2, $3, $4, 'public', $5, $6, now())
+		`INSERT INTO chapters (series_id, number, title, state, access, storage_key, upload_item_id, has_conflict, number_ambiguous, updated_at)
+		 VALUES ($1, $2, $3, $4, 'public', $5, $6, $7, $8, now())
 		 RETURNING id`,
-		batch.SeriesID, number, title, state, firstKey, item.ID,
+		batch.SeriesID, number, title, state, firstKey, item.ID, conflict, result.Ambiguous,
 	).Scan(&chapterID); err != nil {
 		_ = markFailed(db, item.ID, err.Error())
 		return fmt.Errorf("criar capítulo: %w", err)
@@ -251,6 +250,7 @@ func ProcessItem(db sqlDB, st ports.MultipartStorage, itemID string) error {
 			_ = markFailed(db, item.ID, err.Error())
 			return fmt.Errorf("gravar página %d: %w", i+1, err)
 		}
+		setPagesDone(db, item.ID, i+1)
 	}
 
 	warningStr := ""
@@ -347,8 +347,26 @@ func transitionItemStatus(db sqlDB, itemID string, to uploadstate.ItemState) err
 
 func markFailed(db sqlDB, itemID, message string) error {
 	ctx := context.Background()
-	_, err := db.ExecContext(ctx, `UPDATE upload_items SET status='failed', error_message=$1, updated_at=now() WHERE id=$2`, message, itemID)
+	_, err := db.ExecContext(ctx, `UPDATE upload_items SET status='failed', error_code='PROCESSING_ERROR', error_message=$1, updated_at=now() WHERE id=$2`, message, itemID)
 	return err
+}
+
+// setHeartbeat registra que o worker ainda está vivo processando o item.
+func setHeartbeat(db sqlDB, itemID string) {
+	ctx := context.Background()
+	_, _ = db.ExecContext(ctx, `UPDATE upload_items SET heartbeat_at=now() WHERE id=$1`, itemID)
+}
+
+// setPagesTotal informa o total de páginas extraídas (chamada após extração).
+func setPagesTotal(db sqlDB, itemID string, total int) {
+	ctx := context.Background()
+	_, _ = db.ExecContext(ctx, `UPDATE upload_items SET pages_total=$1, heartbeat_at=now() WHERE id=$2`, total, itemID)
+}
+
+// setPagesDone incrementa o contador de páginas já gravadas.
+func setPagesDone(db sqlDB, itemID string, done int) {
+	ctx := context.Background()
+	_, _ = db.ExecContext(ctx, `UPDATE upload_items SET pages_done=$1, heartbeat_at=now() WHERE id=$2`, done, itemID)
 }
 
 func chapterNumberUsed(db sqlDB, seriesID string, number int) (bool, error) {
@@ -376,11 +394,11 @@ func nextFreeChapterNumber(db sqlDB, seriesID string, start int) int {
 }
 
 type zipExtractResult struct {
-	Pages    []uploadPageInfo
-	Number   int
+	Pages     []uploadPageInfo
+	Number    int
 	Ambiguous bool
-	Warnings []string
-	Skipped  []skippedEntry
+	Warnings  []string
+	Skipped   []skippedEntry
 }
 
 func extractImagesStreaming(file *os.File, fileSize int64, originalName string, itemType string, storageKey string) (zipExtractResult, error) {
@@ -399,11 +417,11 @@ func extractImagesStreaming(file *os.File, fileSize int64, originalName string, 
 	}
 	num, _, ambiguous := detectChapterNumber(strings.TrimSuffix(originalName, ext))
 	return zipExtractResult{
-		Pages:      []uploadPageInfo{*p},
-		Number:     num,
-		Ambiguous:  ambiguous,
-		Warnings:   nil,
-		Skipped:    nil,
+		Pages:     []uploadPageInfo{*p},
+		Number:    num,
+		Ambiguous: ambiguous,
+		Warnings:  nil,
+		Skipped:   nil,
 	}, nil
 }
 
@@ -725,11 +743,11 @@ func extractZipStreaming(file *os.File, fileSize int64, originalName string, sto
 		return zipExtractResult{}, errors.New("zip sem imagens válidas")
 	}
 	return zipExtractResult{
-		Pages:       pages,
-		Number:      chapterNum,
-		Ambiguous:   ambiguous,
-		Warnings:    warnings,
-		Skipped:     skipped,
+		Pages:     pages,
+		Number:    chapterNum,
+		Ambiguous: ambiguous,
+		Warnings:  warnings,
+		Skipped:   skipped,
 	}, nil
 }
 

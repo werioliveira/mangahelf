@@ -17,7 +17,7 @@ import (
 
 type recordingCache struct {
 	*memory.Memory
-	mu     sync.Mutex
+	mu      sync.Mutex
 	deleted []string
 }
 
@@ -110,7 +110,7 @@ func insertBatch(ctx context.Context, db *sql.DB, t *testing.T, seriesID string)
 	return id
 }
 
-func insertReadyChapters(ctx context.Context, db *sql.DB, t *testing.T, batchID, seriesID string, count int, offStates map[int]string) []string {
+func insertReadyChapters(ctx context.Context, db *sql.DB, t *testing.T, batchID, seriesID string, count int, offStates map[int]string, conflictFlags map[int][2]bool) []string {
 	t.Helper()
 	ids := make([]string, 0, count)
 	for i := 1; i <= count; i++ {
@@ -119,12 +119,18 @@ func insertReadyChapters(ctx context.Context, db *sql.DB, t *testing.T, batchID,
 		if err != nil {
 			t.Fatalf("nao foi possivel inserir item: %v", err)
 		}
-		state := "ready"
+		state := "needs_review"
 		if s, ok := offStates[i]; ok {
 			state = s
 		}
+		hasConflict := false
+		numberAmbiguous := false
+		if flags, ok := conflictFlags[i]; ok {
+			hasConflict = flags[0]
+			numberAmbiguous = flags[1]
+		}
 		var chID string
-		err = db.QueryRowContext(ctx, `INSERT INTO chapters (series_id, number, title, state, access, upload_item_id) VALUES ($1,$2,$3,$4,'public',$5) RETURNING id`, seriesID, i, "Capitulo "+strconv.Itoa(i), state, itemID).Scan(&chID)
+		err = db.QueryRowContext(ctx, `INSERT INTO chapters (series_id, number, title, state, access, upload_item_id, has_conflict, number_ambiguous) VALUES ($1,$2,$3,$4,'public',$5,$6,$7) RETURNING id`, seriesID, i, "Capitulo "+strconv.Itoa(i), state, itemID, hasConflict, numberAmbiguous).Scan(&chID)
 		if err != nil {
 			t.Fatalf("nao foi possivel inserir capitulo: %v", err)
 		}
@@ -154,8 +160,23 @@ func countByState(ctx context.Context, db *sql.DB, t *testing.T, batchID, state 
 }
 
 func TestChapterTransitionsViaUploadState(t *testing.T) {
+	// Editorial axis
+	if !uploadstate.CanTransitionChapter(uploadstate.ChapterNeedsReview, uploadstate.ChapterPublished) {
+		t.Fatal("needs_review->published deveria ser valido")
+	}
+	if !uploadstate.CanTransitionChapter(uploadstate.ChapterDraft, uploadstate.ChapterPublished) {
+		t.Fatal("draft->published deveria ser valido")
+	}
+	if !uploadstate.CanTransitionChapter(uploadstate.ChapterScheduled, uploadstate.ChapterPublished) {
+		t.Fatal("scheduled->published deveria ser valido")
+	}
+	// Unpublish: published -> draft
+	if !uploadstate.CanTransitionChapter(uploadstate.ChapterPublished, uploadstate.ChapterDraft) {
+		t.Fatal("published->draft deveria ser valido")
+	}
+	// Legacy compat
 	if !uploadstate.CanTransitionChapter(uploadstate.ChapterReady, uploadstate.ChapterPublished) {
-		t.Fatal("ready->published deveria ser valido")
+		t.Fatal("ready->published deveria ser valido (compat)")
 	}
 	if _, err := uploadstate.TransitionChapter(uploadstate.ChapterReady, uploadstate.ChapterPublished); err != nil {
 		t.Fatalf("transition ready->published: %v", err)
@@ -193,6 +214,50 @@ func TestPublishRejectsNonReady(t *testing.T) {
 	}
 }
 
+func TestPublishRejectsHasConflict(t *testing.T) {
+	db := requireDB(t)
+	ctx := context.Background()
+	seriesID := insertSeries(ctx, db, t, "conflito")
+	var chID string
+	err := db.QueryRowContext(ctx, `INSERT INTO chapters (series_id, number, title, state, access, has_conflict) VALUES ($1,1,'Cap','needs_review','public',true) RETURNING id`, seriesID).Scan(&chID)
+	if err != nil {
+		t.Fatalf("inserir capitulo: %v", err)
+	}
+	svc := &ChapterService{db: db}
+	_, err = svc.Publish(ctx, chID)
+	if err == nil {
+		t.Fatal("publicar capitulo com has_conflict=true deveria falhar")
+	}
+	t.Logf("erro esperado: %v", err)
+	var state string
+	db.QueryRowContext(ctx, `SELECT state FROM chapters WHERE id=$1`, chID).Scan(&state)
+	if state != "needs_review" {
+		t.Fatalf("capitulo deveria continuar needs_review, esta %s", state)
+	}
+}
+
+func TestPublishRejectsNumberAmbiguous(t *testing.T) {
+	db := requireDB(t)
+	ctx := context.Background()
+	seriesID := insertSeries(ctx, db, t, "ambiguo")
+	var chID string
+	err := db.QueryRowContext(ctx, `INSERT INTO chapters (series_id, number, title, state, access, number_ambiguous) VALUES ($1,1,'Cap','needs_review','public',true) RETURNING id`, seriesID).Scan(&chID)
+	if err != nil {
+		t.Fatalf("inserir capitulo: %v", err)
+	}
+	svc := &ChapterService{db: db}
+	_, err = svc.Publish(ctx, chID)
+	if err == nil {
+		t.Fatal("publicar capitulo com number_ambiguous=true deveria falhar")
+	}
+	t.Logf("erro esperado: %v", err)
+	var state string
+	db.QueryRowContext(ctx, `SELECT state FROM chapters WHERE id=$1`, chID).Scan(&state)
+	if state != "needs_review" {
+		t.Fatalf("capitulo deveria continuar needs_review, esta %s", state)
+	}
+}
+
 func TestPublishUnpublishFlow(t *testing.T) {
 	db := requireDB(t)
 	ctx := context.Background()
@@ -206,7 +271,7 @@ func TestPublishUnpublishFlow(t *testing.T) {
 		t.Fatalf("atualizar updated_at: %v", err)
 	}
 	var chID string
-	err := db.QueryRowContext(ctx, `INSERT INTO chapters (series_id, number, title, state, access) VALUES ($1,1,'Cap','ready','public') RETURNING id`, seriesID).Scan(&chID)
+	err := db.QueryRowContext(ctx, `INSERT INTO chapters (series_id, number, title, state, access) VALUES ($1,1,'Cap','needs_review','public') RETURNING id`, seriesID).Scan(&chID)
 	if err != nil {
 		t.Fatalf("inserir capitulo: %v", err)
 	}
@@ -244,13 +309,13 @@ func TestPublishUnpublishFlow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("despublicar: %v", err)
 	}
-	if ch2.State != "ready" {
-		t.Fatalf("estado esperado ready, obteve %s", ch2.State)
+	if ch2.State != "draft" {
+		t.Fatalf("estado esperado draft, obteve %s", ch2.State)
 	}
 	var state string
 	db.QueryRowContext(ctx, `SELECT state FROM chapters WHERE id=$1`, chID).Scan(&state)
-	if state != "ready" {
-		t.Fatalf("capitulo deveria voltar para ready, esta %s", state)
+	if state != "draft" {
+		t.Fatalf("capitulo deveria voltar para draft, esta %s", state)
 	}
 }
 
@@ -263,14 +328,63 @@ func TestPublishBatchAtomicSuccess(t *testing.T) {
 
 	seriesID := insertSeries(ctx, db, t, "lote-sucesso")
 	batchID := insertBatch(ctx, db, t, seriesID)
-	insertReadyChapters(ctx, db, t, batchID, seriesID, 20, nil)
+	insertReadyChapters(ctx, db, t, batchID, seriesID, 20, nil, nil)
 
-	_, err := svc.PublishBatch(ctx, batchID)
+	published, skipped, err := svc.PublishBatch(ctx, batchID)
 	if err != nil {
 		t.Fatalf("publicar lote: %v", err)
 	}
+	if len(published) != 20 {
+		t.Fatalf("esperado 20 publicados, obteve %d", len(published))
+	}
+	if len(skipped) != 0 {
+		t.Fatalf("esperado 0 pulados, obteve %d", len(skipped))
+	}
 	if n := countPublished(ctx, db, t, batchID); n != 20 {
-		t.Fatalf("esperado 20 publicados, obteve %d", n)
+		t.Fatalf("esperado 20 publicados no banco, obteve %d", n)
+	}
+}
+
+func TestPublishBatchSkipsConflicts(t *testing.T) {
+	db := requireDB(t)
+	ctx := context.Background()
+	cache := newRecordingCache()
+	st := newMockMultipartStorage()
+	svc := &ChapterService{db: db, cache: cache, st: st}
+
+	seriesID := insertSeries(ctx, db, t, "lote-conflito")
+	batchID := insertBatch(ctx, db, t, seriesID)
+	// 20 capítulos: 2 com has_conflict, 1 com number_ambiguous
+	conflictFlags := map[int][2]bool{
+		5:  {true, false},  // has_conflict
+		10: {false, true},  // number_ambiguous
+		15: {true, true},   // both
+	}
+	insertReadyChapters(ctx, db, t, batchID, seriesID, 20, nil, conflictFlags)
+
+	published, skipped, err := svc.PublishBatch(ctx, batchID)
+	if err != nil {
+		t.Fatalf("publicar lote: %v", err)
+	}
+	if len(published) != 17 {
+		t.Fatalf("esperado 17 publicados, obteve %d", len(published))
+	}
+	if len(skipped) != 3 {
+		t.Fatalf("esperado 3 pulados, obteve %d", len(skipped))
+	}
+	// Verificar se os pulados são os corretos
+	skippedIDs := make(map[string]bool)
+	for _, ch := range skipped {
+		skippedIDs[ch.ID] = true
+		if !ch.HasConflict && !ch.NumberAmbiguous {
+			t.Fatalf("capitulo pulado deveria ter conflito ou ambiguidade: %+v", ch)
+		}
+	}
+	if n := countPublished(ctx, db, t, batchID); n != 17 {
+		t.Fatalf("esperado 17 publicados no banco, obteve %d", n)
+	}
+	if n := countByState(ctx, db, t, batchID, "needs_review"); n != 3 {
+		t.Fatalf("esperado 3 needs_review no banco, obteve %d", n)
 	}
 }
 
@@ -285,9 +399,10 @@ func TestPublishBatchAtomicRollback(t *testing.T) {
 	batchID := insertBatch(ctx, db, t, seriesID)
 	// um capitulo no meio nao esta pronto -> simulacao de falha
 	offStates := map[int]string{10: "draft"}
-	insertReadyChapters(ctx, db, t, batchID, seriesID, 20, offStates)
+	insertReadyChapters(ctx, db, t, batchID, seriesID, 20, offStates, nil)
 
-	if _, err := svc.PublishBatch(ctx, batchID); err == nil {
+	_, _, err := svc.PublishBatch(ctx, batchID)
+	if err == nil {
 		t.Fatal("publicacao com capitulo nao pronto deveria falhar")
 	} else {
 		t.Logf("erro esperado: %v", err)
@@ -295,8 +410,8 @@ func TestPublishBatchAtomicRollback(t *testing.T) {
 	if n := countPublished(ctx, db, t, batchID); n != 0 {
 		t.Fatalf("rollback falhou: %d capitulos publicados, esperado 0", n)
 	}
-	if n := countByState(ctx, db, t, batchID, "ready"); n != 19 {
-		t.Fatalf("esperado 19 ready, obteve %d", n)
+	if n := countByState(ctx, db, t, batchID, "needs_review"); n != 19 {
+		t.Fatalf("esperado 19 needs_review, obteve %d", n)
 	}
 	if n := countByState(ctx, db, t, batchID, "draft"); n != 1 {
 		t.Fatalf("esperado 1 draft, obteve %d", n)
@@ -312,7 +427,7 @@ func TestDeleteChapterRemovesStorageObjects(t *testing.T) {
 
 	seriesID := insertSeries(ctx, db, t, "delete-cap")
 	var chID string
-	err := db.QueryRowContext(ctx, `INSERT INTO chapters (series_id, number, title, state, access) VALUES ($1,1,'Cap','ready','public') RETURNING id`, seriesID).Scan(&chID)
+	err := db.QueryRowContext(ctx, `INSERT INTO chapters (series_id, number, title, state, access) VALUES ($1,1,'Cap','needs_review','public') RETURNING id`, seriesID).Scan(&chID)
 	if err != nil {
 		t.Fatalf("inserir capitulo: %v", err)
 	}
@@ -346,7 +461,7 @@ func TestDeleteSeriesRemovesStorageObjects(t *testing.T) {
 
 	seriesID := insertSeries(ctx, db, t, "delete-serie")
 	var chID string
-	db.QueryRowContext(ctx, `INSERT INTO chapters (series_id, number, title, state, access) VALUES ($1,1,'Cap','ready','public') RETURNING id`, seriesID).Scan(&chID)
+	db.QueryRowContext(ctx, `INSERT INTO chapters (series_id, number, title, state, access) VALUES ($1,1,'Cap','needs_review','public') RETURNING id`, seriesID).Scan(&chID)
 	_ = chID
 	prefix := "series/" + seriesID + "/"
 

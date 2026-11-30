@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -31,6 +32,7 @@ func (h *AdminHandler) RegisterRoutes(r *authz.Router) {
 	r.HandlePolicy(http.MethodPost, "/admin/chapters", authz.Require(authz.ChapterManage, authz.GlobalScopeFn()), h.createChapter)
 	r.HandlePolicy(http.MethodPatch, "/admin/chapters/{id}", authz.Require(authz.ChapterManage, authz.GlobalScopeFn()), h.updateChapter)
 	r.HandlePolicy(http.MethodDelete, "/admin/chapters/{id}", authz.Require(authz.ChapterManage, authz.GlobalScopeFn()), h.deleteChapter)
+	r.HandlePolicy(http.MethodPost, "/admin/chapters/bulk", authz.Require(authz.ChapterManage, authz.GlobalScopeFn()), h.bulkChapters)
 
 	// Etapa 7: revisão e ordenação de páginas (reaproveita o *sql.DB do authSvc).
 	orderSvc := services.NewChapterOrderService(h.authSvc.DB())
@@ -69,6 +71,10 @@ func (h *AdminHandler) updateChapter(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.adminSvc.UpdateChapterAdmin(r.Context(), id, in); err != nil {
+		if errors.Is(err, services.ErrChapterNumberConflict) {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
 		if err.Error() == "capitulo nao encontrado" {
 			http.Error(w, err.Error(), http.StatusNotFound)
 			return
@@ -137,6 +143,68 @@ func (h *AdminHandler) deleteChapter(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+type bulkChapterItemResult struct {
+	ID    string `json:"id"`
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
+}
+
+type bulkChapterRequest struct {
+	IDs    []string `json:"ids"`
+	Action string   `json:"action"`
+}
+
+// bulkChapters executa uma acao em lote (delete|publish|unpublish) sobre um
+// conjunto de capítulos. Cada id e processado individualmente; falhas parciais
+// sao reportadas por id sem abortar o lote.
+func (h *AdminHandler) bulkChapters(w http.ResponseWriter, r *http.Request) {
+	var in bulkChapterRequest
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		http.Error(w, "body invalido", http.StatusBadRequest)
+		return
+	}
+	if len(in.IDs) == 0 {
+		http.Error(w, "ids obrigatorio", http.StatusBadRequest)
+		return
+	}
+	if len(in.IDs) > 500 {
+		http.Error(w, "no maximo 500 ids por lote", http.StatusBadRequest)
+		return
+	}
+
+	results := make([]bulkChapterItemResult, 0, len(in.IDs))
+	okCount := 0
+	for _, id := range in.IDs {
+		var err error
+		switch in.Action {
+		case "delete":
+			err = h.chapterSvc.Delete(r.Context(), id)
+		case "publish":
+			_, err = h.chapterSvc.Publish(r.Context(), id)
+		case "unpublish":
+			_, err = h.chapterSvc.Unpublish(r.Context(), id)
+		default:
+			http.Error(w, "acao invalida (delete|publish|unpublish)", http.StatusBadRequest)
+			return
+		}
+		res := bulkChapterItemResult{ID: id, OK: err == nil}
+		if err != nil {
+			res.Error = err.Error()
+		} else {
+			okCount++
+		}
+		results = append(results, res)
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"action": in.Action,
+		"total":  len(in.IDs),
+		"ok":     okCount,
+		"failed": len(in.IDs) - okCount,
+		"results": results,
+	})
 }
 
 func (h *AdminHandler) createSeries(w http.ResponseWriter, r *http.Request) {

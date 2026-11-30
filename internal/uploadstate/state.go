@@ -15,15 +15,19 @@ const (
 	ItemCancelled   ItemState = "cancelled"
 )
 
-// ChapterState estados do capítulo.
+// ChapterState estados do capítulo (eixo editorial).
 type ChapterState string
 
 const (
-	ChapterDraft      ChapterState = "draft"
+	ChapterNeedsReview ChapterState = "needs_review"
+	ChapterDraft       ChapterState = "draft"
+	ChapterScheduled   ChapterState = "scheduled"
+	ChapterPublished   ChapterState = "published"
+	ChapterRemoved     ChapterState = "removed"
+
+	// Estados legados do pipeline de upload (compatibilidade)
 	ChapterProcessing ChapterState = "processing"
 	ChapterReady      ChapterState = "ready"
-	ChapterPublished  ChapterState = "published"
-	ChapterRemoved    ChapterState = "removed"
 	ChapterConflict   ChapterState = "conflict"
 )
 
@@ -57,12 +61,17 @@ func TransitionItem(from, to ItemState) (ItemState, error) {
 }
 
 var chapterTransitions = map[ChapterState]map[ChapterState]bool{
-	ChapterDraft:      {ChapterProcessing: true, ChapterReady: true, ChapterRemoved: true},
-	ChapterProcessing: {ChapterReady: true, ChapterRemoved: true, ChapterConflict: true},
-	ChapterReady:      {ChapterPublished: true, ChapterRemoved: true, ChapterConflict: true},
-	ChapterPublished:  {ChapterRemoved: true},
-	ChapterRemoved:    {},
-	ChapterConflict:   {ChapterDraft: true, ChapterReady: true, ChapterRemoved: true},
+	// Eixo editorial principal
+	ChapterNeedsReview: {ChapterDraft: true, ChapterScheduled: true, ChapterPublished: true, ChapterRemoved: true},
+	ChapterDraft:       {ChapterNeedsReview: true, ChapterScheduled: true, ChapterPublished: true, ChapterRemoved: true},
+	ChapterScheduled:   {ChapterPublished: true, ChapterDraft: true, ChapterNeedsReview: true, ChapterRemoved: true},
+	ChapterPublished:   {ChapterDraft: true, ChapterRemoved: true},
+	ChapterRemoved:     {},
+
+	// Estados legados (compatibilidade) - transições para o novo eixo
+	ChapterProcessing: {ChapterNeedsReview: true, ChapterReady: true, ChapterRemoved: true, ChapterConflict: true},
+	ChapterReady:      {ChapterNeedsReview: true, ChapterPublished: true, ChapterRemoved: true, ChapterConflict: true},
+	ChapterConflict:   {ChapterNeedsReview: true, ChapterDraft: true, ChapterReady: true, ChapterRemoved: true},
 }
 
 func CanTransitionChapter(from, to ChapterState) bool {

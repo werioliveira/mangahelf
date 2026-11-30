@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -240,6 +241,65 @@ func main() {
 		_, _ = w.Write([]byte("ok"))
 	})
 
+	authzRouter.HandlePolicy(http.MethodGet, "/readyz", authz.Public(), func(w http.ResponseWriter, r *http.Request) {
+		checks := map[string]string{}
+		ready := true
+
+		dbCtx, dbCancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer dbCancel()
+		if pool != nil {
+			if err := pool.Ping(dbCtx); err != nil {
+				checks["db"] = "down: " + err.Error()
+				ready = false
+			} else {
+				checks["db"] = "ok"
+			}
+		} else {
+			checks["db"] = "skipped"
+		}
+
+		stCtx, stCancel := context.WithTimeout(r.Context(), 3*time.Second)
+		defer stCancel()
+		if storage != nil {
+			if _, err := storage.List(stCtx, "staging/"); err != nil {
+				checks["storage"] = "down: " + err.Error()
+				ready = false
+			} else {
+				checks["storage"] = "ok"
+			}
+		} else {
+			checks["storage"] = "skipped"
+		}
+
+		if cfg.EnableWorker && cfg.UploadPipelineEnabled {
+			redisAddr := getRedisAddr(cfg)
+			d := net.Dialer{Timeout: 2 * time.Second}
+			conn, err := d.DialContext(r.Context(), "tcp", redisAddr)
+			if err != nil {
+				checks["redis"] = "down: " + err.Error()
+				ready = false
+			} else {
+				_ = conn.Close()
+				checks["redis"] = "ok"
+			}
+		} else {
+			checks["redis"] = "skipped"
+		}
+
+		status := http.StatusOK
+		state := "ready"
+		if !ready {
+			status = http.StatusServiceUnavailable
+			state = "not_ready"
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status": state,
+			"checks": checks,
+		})
+	})
+
 	if pool != nil {
 		authSvc := services.NewAuthService(db, sm)
 		authHandler := httpapi.NewAuthHandler(authSvc)
@@ -283,6 +343,10 @@ func main() {
 		publishHandler := httpapi.NewPublishHandler(chapterSvc, db)
 		publishHandler.RegisterRoutes(authzRouter)
 		slog.Info("rotas de publicacao registradas")
+
+		chapterEditHandler := httpapi.NewChapterEditHandler(chapterSvc)
+		chapterEditHandler.RegisterRoutes(authzRouter)
+		slog.Info("rotas de edicao de capitulo registradas")
 
 		uploadSvc := services.NewUploadService(db, storage)
 		if cfg.EnableWorker && cfg.UploadPipelineEnabled {
@@ -551,7 +615,7 @@ func setupRequiredMiddleware(pool *pgxpool.Pool) func(http.Handler) http.Handler
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			path := r.URL.Path
 
-			if path == "/healthz" {
+			if path == "/healthz" || path == "/readyz" {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -732,11 +796,9 @@ func runMigrations(ctx context.Context, pool *pgxpool.Pool) error {
 	if count == 0 {
 	knownMigrations := []string{
 		"0001_core",
-		"0010_seed_test",
 		"0011_search_vector",
 		"0012_authz_status",
 		"0013_cms_seed",
-		"0014_series_seed",
 		"0015_auth_hardening",
 		"0016_group_series_fk",
 		"0017_upload_pipeline",

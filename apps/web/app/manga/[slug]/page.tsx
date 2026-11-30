@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
-import { BookOpen, ChevronRight, Clock, Crown, Lock } from "lucide-react";
+import { BookOpen, ChevronRight, Clock, Crown } from "lucide-react";
 import { SectionHeader, Divider } from "@/components/SectionHeader";
 import { SeriesCover } from "@/components/SeriesCover";
 import { Countdown } from "@/components/Countdown";
@@ -181,12 +181,7 @@ export default async function SeriesPage({ params }: Props) {
                             Capítulo {c.number}
                           </span>
 
-                          {early && (
-                            <span className="flex items-center gap-1.5">
-                              <Lock className="h-3 w-3 text-amber-400" aria-hidden="true" />
-                              <Countdown to={c.public_at!} />
-                            </span>
-                          )}
+                          {early && <Countdown to={c.public_at!} />}
                           {i === 0 && (
                             <span className="rounded border border-accent/30 bg-accent/15 px-1.5 py-0.5 text-[9px] font-black text-accent">
                               NOVO

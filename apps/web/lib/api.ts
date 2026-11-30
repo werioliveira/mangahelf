@@ -54,6 +54,8 @@ export type ChapterReview = {
   page_count: number;
   warnings: string[];
   needs_attention: boolean;
+  has_conflict?: boolean;
+  number_ambiguous?: boolean;
   pages: ReviewPage[];
 };
 

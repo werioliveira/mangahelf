@@ -103,11 +103,24 @@ func TestChapterStateTransitionsValidaUsaUploadState(t *testing.T) {
 	valid := []struct {
 		from, to uploadstate.ChapterState
 	}{
-		{uploadstate.ChapterDraft, uploadstate.ChapterReady},
+		// Editorial axis
+		{uploadstate.ChapterNeedsReview, uploadstate.ChapterDraft},
+		{uploadstate.ChapterNeedsReview, uploadstate.ChapterScheduled},
+		{uploadstate.ChapterNeedsReview, uploadstate.ChapterPublished},
+		{uploadstate.ChapterDraft, uploadstate.ChapterNeedsReview},
+		{uploadstate.ChapterDraft, uploadstate.ChapterScheduled},
+		{uploadstate.ChapterDraft, uploadstate.ChapterPublished},
+		{uploadstate.ChapterScheduled, uploadstate.ChapterPublished},
+		{uploadstate.ChapterScheduled, uploadstate.ChapterDraft},
+		{uploadstate.ChapterScheduled, uploadstate.ChapterNeedsReview},
+		{uploadstate.ChapterPublished, uploadstate.ChapterDraft},
+		{uploadstate.ChapterPublished, uploadstate.ChapterRemoved},
+		// Legacy compat
+		{uploadstate.ChapterProcessing, uploadstate.ChapterNeedsReview},
 		{uploadstate.ChapterReady, uploadstate.ChapterPublished},
-		{uploadstate.ChapterProcessing, uploadstate.ChapterReady},
-		{uploadstate.ChapterReady, uploadstate.ChapterConflict},
-		{uploadstate.ChapterConflict, uploadstate.ChapterReady},
+		{uploadstate.ChapterReady, uploadstate.ChapterNeedsReview},
+		{uploadstate.ChapterConflict, uploadstate.ChapterDraft},
+		{uploadstate.ChapterConflict, uploadstate.ChapterNeedsReview},
 	}
 	for _, tt := range valid {
 		if !uploadstate.CanTransitionChapter(tt.from, tt.to) {
@@ -121,9 +134,12 @@ func TestChapterStateTransitionsValidaUsaUploadState(t *testing.T) {
 	invalid := []struct {
 		from, to uploadstate.ChapterState
 	}{
+		{uploadstate.ChapterPublished, uploadstate.ChapterNeedsReview},
+		{uploadstate.ChapterPublished, uploadstate.ChapterScheduled},
 		{uploadstate.ChapterPublished, uploadstate.ChapterReady},
-		{uploadstate.ChapterReady, uploadstate.ChapterDraft},
-		{uploadstate.ChapterRemoved, uploadstate.ChapterReady},
+		{uploadstate.ChapterRemoved, uploadstate.ChapterNeedsReview},
+		{uploadstate.ChapterRemoved, uploadstate.ChapterDraft},
+		{uploadstate.ChapterRemoved, uploadstate.ChapterPublished},
 	}
 	for _, tt := range invalid {
 		if uploadstate.CanTransitionChapter(tt.from, tt.to) {

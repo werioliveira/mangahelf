@@ -39,3 +39,17 @@ func TestRouterRegistersPolicies(t *testing.T) {
 		}
 	}
 }
+
+func TestGlobalScopeFn(t *testing.T) {
+	fn := GlobalScopeFn()
+	if fn == nil {
+		t.Fatal("GlobalScopeFn returned nil")
+	}
+	scope, err := fn(nil)
+	if err != nil {
+		t.Fatalf("GlobalScopeFn returned error: %v", err)
+	}
+	if scope.Kind != Global {
+		t.Errorf("expected Global scope, got %v", scope.Kind)
+	}
+}

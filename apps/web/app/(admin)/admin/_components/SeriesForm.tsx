@@ -556,7 +556,37 @@ export function SeriesForm({ mode, series, onClose, onSubmit, busy }: Props) {
               />
             </Field>
 
-            </FormSection>
+            <Field
+              label="Publicação"
+              hint="Rascunhos não aparecem para leitores; publicados estão disponíveis conforme o acesso da série."
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                {[
+                  { value: "draft", label: "Rascunho" },
+                  { value: "scheduled", label: "Agendado" },
+                  { value: "published", label: "Publicado" },
+                  { value: "removed", label: "Removido" },
+                ].map((o) => (
+                  <button
+                    key={o.value}
+                    type="button"
+                    role="radio"
+                    aria-pressed={form.publication_status === o.value}
+                    onClick={() =>
+                      set("publication_status", o.value as Series["publication_status"])}
+                    className={`rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
+                      form.publication_status === o.value
+                        ? "border-indigo-400/50 bg-indigo-500/15 text-indigo-300"
+                        : "border-white/10 bg-white/5 text-slate-400 hover:bg-white/10 hover:text-white"
+                    }`}
+                  >
+                    {o.label}
+                  </button>
+                ))}
+              </div>
+            </Field>
+
+          </FormSection>
         </div>
       </div>
     </Modal>

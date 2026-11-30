@@ -1,5 +1,5 @@
 # scripts/dev.ps1
-# Inicia backend e frontend em paralelo (mesmo que `npm run dev`).
+# Inicia backend, worker, reaper e frontend em paralelo (mesmo que `npm run dev`).
 # Requer: concurrently instalado (npm install concurrently)
 
 $ErrorActionPreference = "Stop"
@@ -7,7 +7,7 @@ $ErrorActionPreference = "Stop"
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Definition
 $rootDir = Split-Path -Parent $scriptDir
 
-Write-Host "Iniciando MangaShelf (backend + frontend) ..." -ForegroundColor Cyan
+Write-Host "Iniciando MangaShelf (backend + worker + reaper + frontend) ..." -ForegroundColor Cyan
 
 Set-Location $rootDir
 
@@ -18,8 +18,12 @@ if (-not (Get-Command concurrently -ErrorAction SilentlyContinue)) {
 }
 
 Start-Process pwsh -ArgumentList "-File", (Join-Path $scriptDir "dev-backend.ps1") -WindowStyle Normal
+Start-Process pwsh -ArgumentList "-File", (Join-Path $scriptDir "dev-worker.ps1") -WindowStyle Normal
+Start-Process pwsh -ArgumentList "-File", (Join-Path $scriptDir "dev-reaper.ps1") -WindowStyle Normal
 Start-Process pwsh -ArgumentList "-File", (Join-Path $scriptDir "dev-frontend.ps1") -WindowStyle Normal
 
-Write-Host "Backend e frontend iniciados em janelas separadas." -ForegroundColor Green
-Write-Host "Backend:  http://localhost:8080" -ForegroundColor Gray
+Write-Host "Serviços iniciados em janelas separadas." -ForegroundColor Green
+Write-Host "API:      http://localhost:8080" -ForegroundColor Gray
 Write-Host "Frontend: http://localhost:3000" -ForegroundColor Gray
+Write-Host "Worker:   job de ingestão (Asynq/Redis)" -ForegroundColor Gray
+Write-Host "Reaper:   jobs órfãos + scheduler de capítulos agendados" -ForegroundColor Gray

@@ -247,6 +247,7 @@ func (h *CatalogHandler) lookupChapter(w http.ResponseWriter, r *http.Request) {
 		"title":      ch.Title,
 		"state":      ch.State,
 		"access":     ch.Access,
+		"public_at":  ch.PublicAt,
 	})
 }
 

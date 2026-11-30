@@ -1,0 +1,15 @@
+# Arquivos/diretorios ignorados pelo Semgrep
+# Dependencias, build, artefacts, testes de integracao que exigem banco.
+
+node_modules/
+.next/
+out/
+dist/
+build/
+*.test.ts
+*.test.tsx
+*.spec.ts
+*.spec.tsx
+coverage/
+**/__mocks__/
+**/migrations/**

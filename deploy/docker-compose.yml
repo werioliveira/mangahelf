@@ -40,6 +40,7 @@ services:
     command: >-
       weed master -ip=0.0.0.0 -ip.bind=0.0.0.0 -port=9333
       -volumeSizeLimitMB=256 -defaultReplication=001
+    ports: ["9333:9333"]
     volumes: ["seaweed_master:/data"]
     healthcheck:
       test: ["CMD", "nc", "-z", "127.0.0.1", "9333"]
@@ -71,6 +72,7 @@ services:
     command: >-
       weed filer -ip=0.0.0.0 -ip.bind=0.0.0.0 -port=8888
       -master=seaweed-master:9333
+    ports: ["8888:8888"]
     volumes: ["seaweed_filer:/data"]
     depends_on:
       seaweed-master:

@@ -39,7 +39,10 @@ func (h *UploadHandler) RegisterRoutes(r *authz.Router) {
 	r.HandlePolicy(http.MethodGet, "/admin/batches/{id}/items/{item}/parts", authz.Require(authz.MediaManage, authz.GlobalScopeFn()), h.listUploadedParts)
 	r.HandlePolicy(http.MethodPost, "/admin/batches/{id}/items/{item}/complete", authz.Require(authz.MediaUpload, authz.GlobalScopeFn()), h.completeItem)
 	r.HandlePolicy(http.MethodPost, "/admin/batches/{id}/items/{item}/cancel", authz.Require(authz.MediaUpload, authz.GlobalScopeFn()), h.cancelItem)
+	r.HandlePolicy(http.MethodPost, "/admin/batches/{id}/items/{item}/progress", authz.Require(authz.MediaUpload, authz.GlobalScopeFn()), h.updateItemProgress)
+	r.HandlePolicy(http.MethodPost, "/admin/batches/{id}/items/{item}/retry", authz.Require(authz.MediaUpload, authz.GlobalScopeFn()), h.retryItem)
 	r.HandlePolicy(http.MethodGet, "/admin/batches/{id}", authz.Require(authz.MediaManage, authz.GlobalScopeFn()), h.getBatch)
+	r.HandlePolicy(http.MethodGet, "/admin/series/{id}/batches", authz.Require(authz.MediaManage, authz.GlobalScopeFn()), h.listSeriesBatches)
 	r.HandlePolicy(http.MethodGet, "/admin/batches/{id}/events", authz.Require(authz.MediaManage, authz.GlobalScopeFn()), h.events)
 }
 
@@ -102,10 +105,10 @@ func (h *UploadHandler) addItem(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"item_id":      it.ID,
-		"upload_id":    it.UploadID(),
-		"part_size":    it.PartSize(),
-		"storage_key":  it.StorageKey,
+		"item_id":        it.ID,
+		"upload_id":      it.UploadID(),
+		"part_size":      it.PartSize(),
+		"storage_key":    it.StorageKey,
 		"presigned_urls": urls,
 	})
 }
@@ -190,6 +193,57 @@ func (h *UploadHandler) cancelItem(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (h *UploadHandler) updateItemProgress(w http.ResponseWriter, r *http.Request) {
+	batchID := chi.URLParam(r, "id")
+	itemID := chi.URLParam(r, "item")
+
+	var in struct {
+		UploadedBytes int64 `json:"uploaded_bytes"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		http.Error(w, "body invalido", http.StatusBadRequest)
+		return
+	}
+	if in.UploadedBytes < 0 {
+		http.Error(w, "uploaded_bytes invalido", http.StatusBadRequest)
+		return
+	}
+
+	var current int64
+	err := h.db.QueryRowContext(r.Context(), `SELECT COALESCE(uploaded_bytes,0) FROM upload_items WHERE id=$1 AND batch_id=$2`, itemID, batchID).Scan(&current)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			http.Error(w, "item nao encontrado", http.StatusNotFound)
+			return
+		}
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	// idempotente: nao regredir bytes ja reportados
+	if in.UploadedBytes <= current {
+		var sizeBytes int64
+		_ = h.db.QueryRowContext(r.Context(), `SELECT COALESCE(size_bytes,0) FROM upload_items WHERE id=$1`, itemID).Scan(&sizeBytes)
+		writeJSON(w, http.StatusOK, map[string]any{"updated": false, "uploaded_bytes": current, "size_bytes": sizeBytes})
+		return
+	}
+
+	_, err = h.db.ExecContext(r.Context(), `UPDATE upload_items SET uploaded_bytes=$1, updated_at=now() WHERE id=$2 AND batch_id=$3 AND uploaded_bytes < $1`, in.UploadedBytes, itemID, batchID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	var sizeBytes int64
+	_ = h.db.QueryRowContext(r.Context(), `SELECT COALESCE(size_bytes,0) FROM upload_items WHERE id=$1`, itemID).Scan(&sizeBytes)
+
+	_ = h.bc.Publish(r.Context(), realtime.ChannelForBatch(batchID), realtime.Event{
+		Item: map[string]any{"id": itemID, "status": "uploading", "uploaded_bytes": in.UploadedBytes, "size_bytes": sizeBytes},
+	})
+
+	writeJSON(w, http.StatusOK, map[string]any{"updated": true, "uploaded_bytes": in.UploadedBytes, "size_bytes": sizeBytes})
+}
+
 func (h *UploadHandler) getBatch(w http.ResponseWriter, r *http.Request) {
 	batchID := chi.URLParam(r, "id")
 	b, items, err := h.svc.GetBatch(r.Context(), batchID)
@@ -198,6 +252,40 @@ func (h *UploadHandler) getBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"batch": b, "items": items})
+}
+
+func (h *UploadHandler) listSeriesBatches(w http.ResponseWriter, r *http.Request) {
+	seriesID := chi.URLParam(r, "id")
+	if seriesID == "" {
+		http.Error(w, "series_id invalido", http.StatusBadRequest)
+		return
+	}
+	activeOnly := r.URL.Query().Get("active") != "false"
+	batches, err := h.svc.GetActiveBatchesForSeries(r.Context(), seriesID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if !activeOnly {
+		// sem filtro explicito, GetActiveBatchesForSeries ja exclui terminais;
+		// mantemos o contrato simples retornando os ativos.
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"batches": batches})
+}
+
+func (h *UploadHandler) retryItem(w http.ResponseWriter, r *http.Request) {
+	itemID := chi.URLParam(r, "item")
+	it, err := h.svc.RetryItem(r.Context(), itemID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	var batchID string
+	_ = h.db.QueryRowContext(r.Context(), `SELECT batch_id FROM upload_items WHERE id=$1`, itemID).Scan(&batchID)
+	if batchID != "" {
+		_ = h.bc.Publish(r.Context(), realtime.ChannelForBatch(batchID), realtime.Event{Item: map[string]any{"id": itemID, "status": "queued"}})
+	}
+	writeJSON(w, http.StatusAccepted, it)
 }
 
 func (h *UploadHandler) events(w http.ResponseWriter, r *http.Request) {
@@ -222,24 +310,38 @@ func (h *UploadHandler) events(w http.ResponseWriter, r *http.Request) {
 	}
 
 	snapshot := func() {
-		rows, _ := h.db.QueryContext(r.Context(), `SELECT id, status, error_message FROM upload_items WHERE batch_id=$1 ORDER BY created_at`, batchID)
+		rows, _ := h.db.QueryContext(r.Context(), `SELECT id, status, COALESCE(error_code,''), error_message, COALESCE(uploaded_bytes,0), COALESCE(size_bytes,0), COALESCE(chapter_id::text,''), COALESCE(pages_total,0), COALESCE(pages_done,0), COALESCE(heartbeat_at::text,'') FROM upload_items WHERE batch_id=$1 ORDER BY created_at`, batchID)
 		type itemStatus struct {
-			id           string
-			status       string
-			errorMessage string
+			id            string
+			status        string
+			errorCode     string
+			errorMessage  string
+			uploadedBytes int64
+			sizeBytes     int64
+			chapterID     string
+			pagesTotal    int
+			pagesDone     int
+			heartbeatAt   string
 		}
 		var items []itemStatus
 		if rows != nil {
 			for rows.Next() {
 				var it itemStatus
-				if err := rows.Scan(&it.id, &it.status, &it.errorMessage); err == nil {
+				if err := rows.Scan(&it.id, &it.status, &it.errorCode, &it.errorMessage, &it.uploadedBytes, &it.sizeBytes, &it.chapterID, &it.pagesTotal, &it.pagesDone, &it.heartbeatAt); err == nil {
 					items = append(items, it)
 				}
 			}
 			rows.Close()
 		}
 		for _, it := range items {
-			payload, _ := json.Marshal(map[string]any{"id": it.id, "status": it.status, "error_message": it.errorMessage})
+			payload, _ := json.Marshal(map[string]any{
+				"id": it.id, "status": it.status,
+				"error_code": it.errorCode, "error_message": it.errorMessage,
+				"uploaded_bytes": it.uploadedBytes, "size_bytes": it.sizeBytes,
+				"chapter_id":  it.chapterID,
+				"pages_total": it.pagesTotal, "pages_done": it.pagesDone,
+				"heartbeat_at": it.heartbeatAt,
+			})
 			emit("item", string(payload))
 		}
 		var batchStatus string

@@ -47,24 +47,30 @@ type UploadBatch struct {
 }
 
 type MultipartMetadata struct {
-	UploadID     string   `json:"upload_id,omitempty"`
-	PartSize     int64    `json:"part_size,omitempty"`
-	Confirmed    []int32  `json:"confirmed_parts,omitempty"`
-	StorageKey   string   `json:"storage_key,omitempty"`
+	UploadID   string  `json:"upload_id,omitempty"`
+	PartSize   int64   `json:"part_size,omitempty"`
+	Confirmed  []int32 `json:"confirmed_parts,omitempty"`
+	StorageKey string  `json:"storage_key,omitempty"`
 }
 
 type UploadItem struct {
-	ID           string `json:"id"`
-	BatchID      string `json:"batch_id"`
-	OriginalName string `json:"original_name"`
-	ItemType     string `json:"item_type"`
-	StorageKey   string `json:"storage_key,omitempty"`
-	SizeBytes    int64  `json:"size_bytes,omitempty"`
-	Status       string `json:"status"`
-	ErrorMessage string `json:"error_message,omitempty"`
-	Warning      string `json:"warning,omitempty"`
-	CreatedAt    string `json:"created_at"`
-	UpdatedAt    string `json:"updated_at"`
+	ID            string `json:"id"`
+	BatchID       string `json:"batch_id"`
+	OriginalName  string `json:"original_name"`
+	ItemType      string `json:"item_type"`
+	StorageKey    string `json:"storage_key,omitempty"`
+	SizeBytes     int64  `json:"size_bytes,omitempty"`
+	UploadedBytes int64  `json:"uploaded_bytes"`
+	Status        string `json:"status"`
+	ErrorCode     string `json:"error_code,omitempty"`
+	ErrorMessage  string `json:"error_message,omitempty"`
+	Warning       string `json:"warning,omitempty"`
+	ChapterID     string `json:"chapter_id,omitempty"`
+	PagesTotal    int    `json:"pages_total"`
+	PagesDone     int    `json:"pages_done"`
+	HeartbeatAt   string `json:"heartbeat_at,omitempty"`
+	CreatedAt     string `json:"created_at"`
+	UpdatedAt     string `json:"updated_at"`
 
 	uploadID string
 	partSize int64
@@ -185,7 +191,7 @@ func (s *UploadService) GetItem(ctx context.Context, itemID string) (UploadItem,
 	var it UploadItem
 	var c, u time.Time
 	var warning sql.NullString
-	err := s.db.QueryRowContext(ctx, `SELECT id, batch_id, original_name, item_type, COALESCE(storage_key,''), COALESCE(size_bytes,0), status, COALESCE(error_message,''), COALESCE(warning,''), created_at, updated_at FROM upload_items WHERE id=$1`, itemID).Scan(&it.ID, &it.BatchID, &it.OriginalName, &it.ItemType, &it.StorageKey, &it.SizeBytes, &it.Status, &it.ErrorMessage, &warning, &c, &u)
+	err := s.db.QueryRowContext(ctx, `SELECT id, batch_id, original_name, item_type, COALESCE(storage_key,''), COALESCE(size_bytes,0), COALESCE(uploaded_bytes,0), status, COALESCE(error_code,''), COALESCE(error_message,''), COALESCE(warning,''), COALESCE(chapter_id::text,''), COALESCE(pages_total,0), COALESCE(pages_done,0), COALESCE(heartbeat_at::text,''), created_at, updated_at FROM upload_items WHERE id=$1`, itemID).Scan(&it.ID, &it.BatchID, &it.OriginalName, &it.ItemType, &it.StorageKey, &it.SizeBytes, &it.UploadedBytes, &it.Status, &it.ErrorCode, &it.ErrorMessage, &warning, &it.ChapterID, &it.PagesTotal, &it.PagesDone, &it.HeartbeatAt, &c, &u)
 	if err != nil {
 		return UploadItem{}, err
 	}
@@ -323,7 +329,7 @@ func (s *UploadService) GetBatch(ctx context.Context, batchID string) (UploadBat
 	}
 	b.CreatedAt = created.Format(time.RFC3339)
 	b.UpdatedAt = updated.Format(time.RFC3339)
-	rows, err := s.db.QueryContext(ctx, `SELECT id, batch_id, original_name, item_type, COALESCE(storage_key,''), COALESCE(size_bytes,0), status, COALESCE(error_message,''), COALESCE(warning,''), created_at, updated_at FROM upload_items WHERE batch_id=$1`, batchID)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, batch_id, original_name, item_type, COALESCE(storage_key,''), COALESCE(size_bytes,0), COALESCE(uploaded_bytes,0), status, COALESCE(error_code,''), COALESCE(error_message,''), COALESCE(warning,''), COALESCE(chapter_id::text,''), COALESCE(pages_total,0), COALESCE(pages_done,0), COALESCE(heartbeat_at::text,''), created_at, updated_at FROM upload_items WHERE batch_id=$1 ORDER BY created_at`, batchID)
 	if err != nil {
 		return b, nil, err
 	}
@@ -333,7 +339,7 @@ func (s *UploadService) GetBatch(ctx context.Context, batchID string) (UploadBat
 		var it UploadItem
 		var c, u time.Time
 		var warning sql.NullString
-		if err := rows.Scan(&it.ID, &it.BatchID, &it.OriginalName, &it.ItemType, &it.StorageKey, &it.SizeBytes, &it.Status, &it.ErrorMessage, &warning, &c, &u); err != nil {
+		if err := rows.Scan(&it.ID, &it.BatchID, &it.OriginalName, &it.ItemType, &it.StorageKey, &it.SizeBytes, &it.UploadedBytes, &it.Status, &it.ErrorCode, &it.ErrorMessage, &warning, &it.ChapterID, &it.PagesTotal, &it.PagesDone, &it.HeartbeatAt, &c, &u); err != nil {
 			return b, nil, err
 		}
 		it.CreatedAt = c.Format(time.RFC3339)
@@ -349,6 +355,53 @@ func (s *UploadService) GetBatch(ctx context.Context, batchID string) (UploadBat
 		items = append(items, it)
 	}
 	return b, items, nil
+}
+
+// GetActiveBatchesForSeries lista os lotes de uma série que ainda não chegaram
+// a um estado terminal (review/published). Usado pela revisão para reconectar
+// ao lote ativo após refresh ou em outra aba.
+func (s *UploadService) GetActiveBatchesForSeries(ctx context.Context, seriesID string) ([]UploadBatch, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, series_id, user_id, status, created_at, updated_at FROM upload_batches WHERE series_id=$1 AND status NOT IN ('review','published') ORDER BY created_at DESC`, seriesID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []UploadBatch
+	for rows.Next() {
+		var b UploadBatch
+		var c, u time.Time
+		if err := rows.Scan(&b.ID, &b.SeriesID, &b.UserID, &b.Status, &c, &u); err != nil {
+			return nil, err
+		}
+		b.CreatedAt = c.Format(time.RFC3339)
+		b.UpdatedAt = u.Format(time.RFC3339)
+		out = append(out, b)
+	}
+	return out, nil
+}
+
+// RetryItem reabre um item que falhou: valida a transição failed->queued,
+// limpa o erro e reenfileira o job de ingestão (o arquivo continua no staging).
+func (s *UploadService) RetryItem(ctx context.Context, itemID string) (UploadItem, error) {
+	it, err := s.GetItem(ctx, itemID)
+	if err != nil {
+		return UploadItem{}, err
+	}
+	if it.Status != "failed" {
+		return UploadItem{}, fmt.Errorf("só é possível reprocessar itens que falharam (estado atual: %s)", it.Status)
+	}
+	if !uploadstate.CanTransitionItem(uploadstate.ItemState(it.Status), uploadstate.ItemQueued) {
+		return UploadItem{}, fmt.Errorf("transição inválida de %s para queued", it.Status)
+	}
+	now := time.Now().UTC()
+	if _, err := s.db.ExecContext(ctx, `UPDATE upload_items SET status='queued', error_code='', error_message='', uploaded_bytes=0, pages_done=0, updated_at=$1 WHERE id=$2`, now, itemID); err != nil {
+		return UploadItem{}, err
+	}
+	if err := s.enqueuer.Enqueue(ctx, "ingest", jobs.IngestItemArgs{ItemID: itemID}); err != nil {
+		slog.Error("falha ao reenfileirar job de ingestão", "item", itemID, "err", err)
+		return UploadItem{}, fmt.Errorf("enfileirar job: %w", err)
+	}
+	return s.GetItem(ctx, itemID)
 }
 
 func isAllowedExtension(name string) bool {

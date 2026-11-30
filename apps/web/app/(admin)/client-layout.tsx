@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
+import { UploadProvider, useUploadStore, summarizeBatch } from "@/lib/upload-store";
+import UploadTray from "./admin/_components/UploadTray";
 
 type NavItem = { label: string; href: string };
 type NavGroup = { label: string; icon: string; items: NavItem[] };
@@ -51,6 +53,28 @@ const GROUPS: NavGroup[] = [
 
 const basePath = (href: string) => href.split("?")[0];
 
+function GlobalUploadIndicator() {
+  const { items, batchId, seriesId } = useUploadStore();
+  const s = summarizeBatch(items);
+  const sending = s.uploading + s.queued;
+  const active = sending > 0 || s.processing > 0 || s.failed > 0;
+  if (!active || !batchId || !seriesId) return null;
+  return (
+    <Link
+      href={`/admin/series/${seriesId}/review?batch=${batchId}`}
+      className="hidden items-center gap-2 rounded-full border border-sky-400/20 bg-sky-400/10 px-3 py-1.5 text-xs font-medium text-sky-300 transition-colors hover:bg-sky-400/20 md:flex"
+      aria-live="polite"
+    >
+      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-400" />
+      Upload:
+      {sending > 0 && <span>{sending} enviando</span>}
+      {sending > 0 && s.processing > 0 && <span>·</span>}
+      {s.processing > 0 && <span>{s.processing} processando</span>}
+      {s.failed > 0 && <span className="text-red-300">· {s.failed} falhou</span>}
+    </Link>
+  );
+}
+
 export default function ClientLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [collapsed, setCollapsed] = useState(false);
@@ -70,8 +94,9 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
     GROUPS.flatMap((g) => g.items).find((i) => basePath(i.href) === pathname)?.label ?? "Admin";
 
   return (
-    <div className="flex h-screen bg-[#0b1020] text-slate-200">
-      <aside
+    <UploadProvider>
+      <div className="flex h-screen bg-[#0b1020] text-slate-200">
+        <aside
         className={`flex shrink-0 flex-col border-r border-white/5 bg-[#0e1426] transition-[width] duration-200 ${
           collapsed ? "w-[72px]" : "w-64"
         }`}
@@ -179,6 +204,7 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
           </div>
 
           <div className="ml-auto flex items-center gap-4">
+            <GlobalUploadIndicator />
             <label className="hidden w-64 items-center gap-2 rounded-full border border-white/10 bg-white/5 px-4 py-2 text-slate-500 focus-within:border-indigo-400/50 md:flex">
               <Icon name="search" className="h-4 w-4" />
               <input
@@ -199,6 +225,8 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
 
         <main className="flex-1 overflow-y-auto p-6 lg:p-8">{children}</main>
       </div>
+      <UploadTray />
     </div>
+  </UploadProvider>
   );
 }
