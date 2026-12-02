@@ -77,6 +77,8 @@ export type Series = {
   cover_storage_key: string | null;
   group_id: string | null;
   chapter_count: number;
+  rating_avg?: number;
+  rating_count?: number;
   created_at: string;
   updated_at: string;
 };
@@ -121,10 +123,33 @@ export async function fetchSeriesBySlug(slug: string): Promise<Series | null> {
   }
 }
 
-export async function fetchSeriesList(publicOnly = false): Promise<Series[]> {
+export async function fetchSeriesList(publicOnly = false, opts?: { q?: string; type?: string; status?: string; access?: string; limit?: number; offset?: number }): Promise<Series[]> {
   const params = new URLSearchParams();
   if (publicOnly) params.set("public_only", "true");
-  return fetchJson<Series[]>(`/series?${params}`);
+  if (opts?.q) params.set("q", opts.q);
+  if (opts?.type) params.set("type", opts.type);
+  if (opts?.status) params.set("status", opts.status);
+  if (opts?.access) params.set("access", opts.access);
+  if (opts?.limit) params.set("limit", String(opts.limit));
+  if (opts?.offset) params.set("offset", String(opts.offset));
+  const res = await fetchJson<any>(`/series?${params}`);
+  return Array.isArray(res) ? res : (res?.items ?? []);
+}
+
+export type RankingSeries = Series & {
+  views: number;
+  rank: number;
+};
+
+type RankingResponse = {
+  period: string;
+  total: number;
+  results: RankingSeries[];
+};
+
+export async function fetchRanking(period = "weekly", limit = 50): Promise<RankingResponse> {
+  const params = new URLSearchParams({ period, limit: String(limit) });
+  return fetchJson<RankingResponse>(`/ranking?${params}`);
 }
 
 export async function listChaptersBySeries(seriesId: string): Promise<Chapter[]> {

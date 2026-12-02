@@ -120,8 +120,17 @@ export type Series = {
   public_at: string | null;
   cover_storage_key: string | null;
   group_id: string | null;
+  chapter_count?: number;
+  rating_avg?: number;
+  rating_count?: number;
   created_at: string;
   updated_at: string;
+};
+
+export type RatingResponse = {
+  rating_avg: number;
+  rating_count: number;
+  user_rating?: number;
 };
 
 export type ThemeSettings = {
@@ -283,4 +292,200 @@ export function useUserMe() {
     { revalidateOnFocus: false, dedupingInterval: 60_000 },
   );
 }
+
+// ---------------------------------------------------------------------------
+// Favoritos (usuario logado)
+// ---------------------------------------------------------------------------
+
+export type Favorite = Series;
+
+export function useFavorites() {
+  return useSWR<Series[] | null>(
+    "/favorites",
+    async (url: string) => {
+      const res = await fetchAuth(url);
+      if (!res.ok) return [];
+      return res.json();
+    },
+    { revalidateOnFocus: false, dedupingInterval: 60_000 },
+  );
+}
+
+export async function addFavorite(seriesId: string): Promise<void> {
+  const res = await fetchAuth("/favorites", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ series_id: seriesId }),
+  });
+  if (!res.ok) throw new Error(`Falha ao favoritar: ${res.status}`);
+}
+
+export async function removeFavorite(seriesId: string): Promise<void> {
+  const res = await fetchAuth(`/favorites/${encodeURIComponent(seriesId)}`, {
+    method: "DELETE",
+  });
+  if (!res.ok) throw new Error(`Falha ao desfavoritar: ${res.status}`);
+}
+
+// ---------------------------------------------------------------------------
+// Historico de leitura (usuario logado)
+// ---------------------------------------------------------------------------
+
+export type ReadingHistoryChapter = {
+  id: string;
+  number: number;
+  title: string;
+};
+
+export type ReadingHistoryItem = {
+  series_id: string;
+  series_title: string;
+  series_slug: string;
+  cover_storage_key: string | null;
+  last_chapter: ReadingHistoryChapter;
+  page: number;
+  page_count: number;
+  progress: number;
+  finished: boolean;
+  updated_at: string;
+  next_chapter: ReadingHistoryChapter | null;
+};
+
+export type ReadingProgress = {
+  series_id: string;
+  last_chapter_id: string;
+  last_chapter_number: number;
+  page: number;
+  page_count: number;
+  finished: boolean;
+  updated_at: string;
+  read_chapter_ids: string[];
+};
+
+export function useReadingHistory(cursor?: string, limit = 20) {
+  const key = cursor ? `/me/reading-history?cursor=${encodeURIComponent(cursor)}&limit=${limit}` : `/me/reading-history?limit=${limit}`;
+  return useSWR<{ items: ReadingHistoryItem[]; next_cursor: string } | null>(
+    key,
+    async (url: string) => {
+      const res = await fetchAuth(url);
+      if (!res.ok) return { items: [], next_cursor: "" };
+      return res.json();
+    },
+    { revalidateOnFocus: false, dedupingInterval: 60_000 },
+  );
+}
+
+export async function fetchReadingHistory(cursor?: string, limit = 20): Promise<{ items: ReadingHistoryItem[]; next_cursor: string }> {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (cursor) params.set("cursor", cursor);
+  const res = await fetchAuth(`/me/reading-history?${params}`);
+  if (!res.ok) return { items: [], next_cursor: "" };
+  return res.json();
+}
+
+export async function recordReadingProgress(input: {
+  series_id: string;
+  chapter_id: string;
+  page: number;
+  page_count: number;
+  client_ts?: number;
+}): Promise<void> {
+  const res = await fetchAuth("/me/reading-progress", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...input, client_ts: input.client_ts ?? Date.now() }),
+  });
+  if (!res.ok && res.status !== 204) throw new Error(`Falha ao registrar leitura: ${res.status}`);
+}
+
+export async function fetchReadingProgress(seriesId: string): Promise<ReadingProgress | null> {
+  const res = await fetchAuth(`/me/reading-progress/${encodeURIComponent(seriesId)}`);
+  if (!res.ok) return null;
+  return res.json();
+}
+
+export async function removeReadingHistory(seriesId: string): Promise<void> {
+  const res = await fetchAuth(`/me/reading-history/${encodeURIComponent(seriesId)}`, { method: "DELETE" });
+  if (!res.ok) throw new Error(`Falha ao remover historico: ${res.status}`);
+}
+
+export async function clearReadingHistory(): Promise<void> {
+  const res = await fetchAuth("/me/reading-history", { method: "DELETE" });
+  if (!res.ok) throw new Error(`Falha ao limpar historico: ${res.status}`);
+}
+
+// ---------------------------------------------------------------------------
+// Avaliacoes (estrelas)
+// ---------------------------------------------------------------------------
+
+export async function rateSeries(seriesId: string, rating: number): Promise<void> {
+  const res = await fetchAuth(`/series/${encodeURIComponent(seriesId)}/rating`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ rating }),
+  });
+  if (!res.ok) throw new Error(`Falha ao avaliar: ${res.status}`);
+}
+
+export async function getSeriesRating(seriesId: string): Promise<RatingResponse | null> {
+  const res = await fetchAuth(`/series/${encodeURIComponent(seriesId)}/rating`);
+  if (!res.ok) return null;
+  return (await res.json()) as RatingResponse;
+}
+
+export type ChapterComment = {
+  id: string;
+  chapter_id: string;
+  user_id: string;
+  username: string;
+  parent_id?: string | null;
+  root_id?: string | null;
+  body: string;
+  status: string;
+  like_count: number;
+  reply_count: number;
+  pinned: boolean;
+  edited_at?: string | null;
+  created_at: string;
+};
+
+export async function fetchChapterComments(chapterId: string, cursor = "", limit = 20, sort = "recent"): Promise<{ items: ChapterComment[]; next_cursor: string }> {
+  const params = new URLSearchParams({ limit: String(limit), sort });
+  if (cursor) params.set("cursor", cursor);
+  const res = await fetch(`/api/chapters/${encodeURIComponent(chapterId)}/comments?${params}`);
+  if (!res.ok) return { items: [], next_cursor: "" };
+  return (await res.json()) as { items: ChapterComment[]; next_cursor: string };
+}
+
+export async function postChapterComment(chapterId: string, body: string, parentId?: string): Promise<ChapterComment> {
+  const res = await fetchAuth(`/chapters/${encodeURIComponent(chapterId)}/comments`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ body, parent_id: parentId ?? null }),
+  });
+  if (!res.ok) throw new Error(`Falha ao comentar: ${res.status}`);
+  return (await res.json()) as ChapterComment;
+}
+
+export async function editChapterComment(id: string, body: string): Promise<void> {
+  const res = await fetchAuth(`/comments/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ body }),
+  });
+  if (!res.ok) throw new Error(`Falha ao editar: ${res.status}`);
+}
+
+export async function toggleCommentLike(id: string): Promise<number> {
+  const res = await fetchAuth(`/comments/${encodeURIComponent(id)}/reaction`, { method: "PUT" });
+  if (!res.ok) throw new Error(`Falha ao curtir: ${res.status}`);
+  const data = await res.json();
+  return data.like_count as number;
+}
+
+export async function deleteChapterComment(id: string): Promise<void> {
+  const res = await fetchAuth(`/comments/${encodeURIComponent(id)}`, { method: "DELETE" });
+  if (!res.ok) throw new Error(`Falha ao remover comentario: ${res.status}`);
+}
+
 
