@@ -38,7 +38,9 @@ async function fetchJson(path: string) {
     headers: { cookie: cookieHeader },
   });
   if (!res.ok) return [];
-  return res.json();
+  const data = await res.json();
+  if (data && !Array.isArray(data) && Array.isArray(data.items)) return data.items;
+  return data ?? [];
 }
 
 const MONTHS = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];

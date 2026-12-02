@@ -80,8 +80,14 @@ function toLocalInput(iso: string): string {
 export default function ChaptersPage() {
   const [chapters, setChapters] = useState<Chapter[]>([]);
   const [seriesMap, setSeriesMap] = useState<Map<string, string>>(new Map());
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [hasMore, setHasMore] = useState(true);
+  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState("");
+  const sentinelRef = useRef<HTMLDivElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState("");
   const [stateFilter, setStateFilter] = useState("all");
   const [seriesFilter, setSeriesFilter] = useState("all");
@@ -106,25 +112,44 @@ export default function ChaptersPage() {
   const [deleting, setDeleting] = useState(false);
   const toast = useToast();
 
-  const loadChapters = useCallback(async () => {
+  const loadChapters = useCallback(async (cur?: string | null, append = false) => {
+    if (append) setLoadingMore(true);
+    else setLoading(true);
     try {
-      const res = await fetch(`${API_URL}/admin/chapters`, { credentials: "include", headers: { "X-MS-Admin": "1" } });
+      const params = new URLSearchParams();
+      params.set("limit", "50");
+      if (cur) params.set("cursor", cur);
+      const res = await fetch(`${API_URL}/admin/chapters?${params.toString()}`, { credentials: "include", headers: { "X-MS-Admin": "1" } });
       if (!res.ok) throw new Error((await res.text()) || `Erro ${res.status}`);
-      const data = (await res.json()) as Chapter[];
-      setChapters(data ?? []);
+      const data = await res.json();
+      const newItems: Chapter[] = Array.isArray(data) ? data : (data?.items ?? []);
+      const next: string | null = Array.isArray(data) ? null : (data?.next_cursor ?? null);
+      const tot: number = Array.isArray(data) ? newItems.length : (data?.total ?? 0);
+      setChapters((prev) => (append ? [...prev, ...newItems] : newItems));
+      setCursor(next);
+      setHasMore(!!next && newItems.length > 0);
+      setTotal(tot || newItems.length);
 
-      const seriesRes = await fetch(`${API_URL}/admin/series`, { credentials: "include", headers: { "X-MS-Admin": "1" } });
-      if (seriesRes.ok) {
-        const seriesData = (await seriesRes.json()) as { id: string; title: string }[];
-        const map = new Map<string, string>();
-        (seriesData ?? []).forEach((s) => map.set(s.id, s.title));
-        setSeriesMap(map);
-      }
+      const map = new Map<string, string>();
+      let scur: string | null = null;
+      do {
+        const sp = new URLSearchParams();
+        sp.set("limit", "200");
+        if (scur) sp.set("cursor", scur);
+        const seriesRes = await fetch(`${API_URL}/admin/series?${sp.toString()}`, { credentials: "include", headers: { "X-MS-Admin": "1" } });
+        if (!seriesRes.ok) break;
+        const seriesData = await seriesRes.json();
+        const arr = Array.isArray(seriesData) ? seriesData : (seriesData?.items ?? []);
+        (arr ?? []).forEach((s: any) => map.set(s.id, s.title));
+        scur = Array.isArray(seriesData) ? null : (seriesData?.next_cursor ?? null);
+      } while (scur);
+      setSeriesMap(map);
       setError("");
     } catch (e) {
       setError(errMsg(e, "Erro ao carregar capítulos"));
     } finally {
       setLoading(false);
+      setLoadingMore(false);
     }
   }, []);
 
@@ -133,6 +158,18 @@ export default function ChaptersPage() {
     if (sid) setSeriesFilter(sid);
     loadChapters();
   }, [loadChapters]);
+
+  useEffect(() => {
+    const el = sentinelRef.current;
+    if (!el) return;
+    const obs = new IntersectionObserver((entries) => {
+      if (entries[0].isIntersecting && hasMore && !loading && !loadingMore) {
+        loadChapters(cursor, true);
+      }
+    }, { root: containerRef.current, rootMargin: "200px" });
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [hasMore, loading, loadingMore, cursor, loadChapters]);
 
   // Avisa antes de sair com alterações não salvas no capítulo em edição
   useEffect(() => {
@@ -151,7 +188,8 @@ export default function ChaptersPage() {
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const filtered = chapters.filter(
+    const safeChapters = Array.isArray(chapters) ? chapters : ((chapters as any)?.items ?? []);
+    const filtered = (Array.isArray(safeChapters)?safeChapters:[]).filter(
       (c) =>
         (stateFilter === "all" || c.state === stateFilter) &&
         (seriesFilter === "all" || c.series_id === seriesFilter) &&
@@ -176,13 +214,13 @@ export default function ChaptersPage() {
     return sorted;
   }, [chapters, query, stateFilter, seriesFilter, accessFilter, conflictOnly, sort, seriesMap]);
 
-  const count = (s: string) => chapters.filter((c) => c.state === s).length;
+  const count = (s: string) => (Array.isArray(chapters)?chapters:[]).filter((c: any) => c.state === s).length;
   const conflictCount = useMemo(
-    () => chapters.filter((c) => c.has_conflict === true).length,
+    () => (Array.isArray(chapters)?chapters:[]).filter((c: any) => c.has_conflict === true).length,
     [chapters],
   );
 
-  const selectedChapters = useMemo(() => chapters.filter((c) => selected.has(c.id)), [chapters, selected]);
+  const selectedChapters = useMemo(() => (Array.isArray(chapters)?chapters:[]).filter((c: any) => selected.has(c.id)), [chapters, selected]);
   const publishableIds = useMemo(
     () => selectedChapters.filter((c) => PUBLISHABLE.has(c.state)).map((c) => c.id),
     [selectedChapters],
@@ -517,17 +555,28 @@ export default function ChaptersPage() {
         </div>
       )}
 
+      {loading && chapters.length === 0 && (
+        <Panel>
+          <div className="space-y-3 p-6">
+            {Array.from({ length: 8 }).map((_, i) => (
+              <div key={i} className="h-12 animate-pulse rounded-lg bg-white/5" />
+            ))}
+          </div>
+        </Panel>
+      )}
+
       <Panel>
-        {visible.length === 0 ? (
+        {loading && chapters.length === 0 ? null : visible.length === 0 ? (
           <Empty
             icon="layers"
             title={chapters.length === 0 ? "Nenhum capítulo ainda" : "Nenhum capítulo encontrado"}
             text={chapters.length === 0 ? "Os capítulos enviados para as séries aparecem aqui." : "Ajuste a busca ou os filtros."}
           />
         ) : (
-          <div className="overflow-x-auto">
+          <div ref={containerRef} className="max-h-[65vh] overflow-auto">
+            <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
-              <thead className="border-b border-white/5 bg-white/[0.02]">
+              <thead className="border-b border-white/5 bg-white/[0.02] sticky top-0 bg-[#111830] z-10">
                 <tr>
                   <Th className="!w-10">
                     <input
@@ -587,9 +636,20 @@ export default function ChaptersPage() {
                 })}
               </tbody>
             </table>
+            </div>
+            <div ref={sentinelRef} className="h-1" />
           </div>
         )}
       </Panel>
+
+      {loadingMore && (
+        <div className="flex justify-center py-4 text-sm text-slate-500">
+          <div className="h-5 w-5 animate-spin rounded-full border-2 border-indigo-400 border-t-transparent" />
+        </div>
+      )}
+      {!hasMore && chapters.length > 0 && (
+        <p className="py-4 text-center text-xs text-slate-500">Fim da lista.</p>
+      )}
 
       {editing && (
         <Modal
