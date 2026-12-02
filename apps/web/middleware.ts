@@ -11,7 +11,6 @@ export function middleware(request: NextRequest) {
     "/auth/register",
     "/library",
     "/favorites",
-    "/ranking",
     "/vip",
     "/series",
     "/manga",

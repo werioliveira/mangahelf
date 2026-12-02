@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { mergeLocalProgressOnLogin } from "@/lib/hooks/useReadingProgress";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Mail, Lock, ArrowRight, Key } from "lucide-react";
