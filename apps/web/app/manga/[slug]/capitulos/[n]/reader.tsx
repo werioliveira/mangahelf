@@ -1,7 +1,7 @@
 /* eslint-disable @next/next/no-img-element */
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
@@ -15,6 +15,9 @@ import {
   Square,
   X,
 } from "lucide-react";
+import { recordReadingProgress, fetchReadingProgress } from "@/lib/api";
+import { useReadingProgress } from "@/lib/hooks/useReadingProgress";
+import ChapterComments from "@/components/ChapterComments";
 
 export type ReaderChapter = { number: number; title: string };
 export type ReaderPage = { number: number; url: string; width: number; height: number };
@@ -23,6 +26,8 @@ type Mode = "vertical" | "single";
 
 type Props = {
   slug: string;
+  seriesId: string;
+  chapterId: string;
   seriesTitle: string;
   chapters: ReaderChapter[];
   chapter: ReaderChapter;
@@ -34,7 +39,7 @@ const iconBtn =
 const segBtn =
   "inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors";
 
-export default function Reader({ slug, seriesTitle, chapters, chapter, pages }: Props) {
+export default function Reader({ slug, seriesId, chapterId, seriesTitle, chapters, chapter, pages }: Props) {
   const router = useRouter();
 
   const [mode, setMode] = useState<Mode>("vertical");
@@ -42,6 +47,7 @@ export default function Reader({ slug, seriesTitle, chapters, chapter, pages }: 
   const [progress, setProgress] = useState(0);
   const [showTopBtn, setShowTopBtn] = useState(false);
   const [listOpen, setListOpen] = useState(false);
+  const [currentPage, setCurrentPage] = useState(1);
 
   const sorted = useMemo(
     () => [...chapters].sort((a, b) => a.number - b.number),
@@ -66,6 +72,14 @@ export default function Reader({ slug, seriesTitle, chapters, chapter, pages }: 
     window.scrollTo({ top: 0 });
   }, [chapter.number]);
 
+  useReadingProgress({
+    seriesId,
+    chapterId,
+    pageCount: pages.length || 1,
+    currentPage,
+    enabled: true,
+  });
+
   // Vertical scroll progress
   useEffect(() => {
     if (mode !== "vertical") return;
@@ -80,6 +94,13 @@ export default function Reader({ slug, seriesTitle, chapters, chapter, pages }: 
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
   }, [mode, chapter.number]);
+
+  // Keep currentPage in sync with progress for history tracking
+  useEffect(() => {
+    const total = pages.length || 1;
+    const p = mode === "single" ? pageIndex + 1 : Math.max(1, Math.round((progress / 100) * total));
+    setCurrentPage(Math.min(total, Math.max(1, p)));
+  }, [mode, pageIndex, progress, pages.length]);
 
   // Single page progress
   useEffect(() => {
@@ -296,6 +317,7 @@ export default function Reader({ slug, seriesTitle, chapters, chapter, pages }: 
             <ChevronRight className="ml-1 h-4 w-4" />
           </button>
         </nav>
+        <ChapterComments chapterId={chapterId} />
       </main>
 
       {/* Floating: back to top */}

@@ -24,7 +24,7 @@ export default async function ChapterPage({ params }: Props) {
   const { slug, n } = await params;
   const num = Number(n);
 
-  if (!Number.isInteger(num) || num < 1) notFound();
+  if (!Number.isFinite(num) || num <= 0) notFound();
 
   const series = await fetchSeriesBySlug(slug);
   if (!series) notFound();
@@ -69,6 +69,8 @@ export default async function ChapterPage({ params }: Props) {
   return (
     <Reader
       slug={slug}
+      seriesId={series.id}
+      chapterId={chapter.id}
       seriesTitle={series.title}
       chapters={chapters}
       chapter={{ number: chapter.number, title: chapter.title ?? "" }}
