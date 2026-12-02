@@ -12,6 +12,8 @@ export type Series = {
   tagline: string;
   synopsis: string;
   type: SeriesType;
+  status?: string;
+  access?: string;
   genres: string[];
   rating: number;
   chapters: number;
