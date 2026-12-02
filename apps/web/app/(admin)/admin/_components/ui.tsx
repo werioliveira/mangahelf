@@ -186,6 +186,80 @@ export const Spinner = ({ label }: { label: string }) => (
   </div>
 );
 
+// ---------------- Skeleton loading primitives ----------------
+
+export const Skeleton = ({ className = "" }: { className?: string }) => (
+  <div aria-hidden="true" className={`animate-pulse rounded-md bg-white/[0.06] ${className}`} />
+);
+
+export function SkeletonTable({ rows = 6, cols = 6 }: { rows?: number; cols?: number }) {
+  return (
+    <Panel>
+      <div className="border-b border-white/5 bg-white/[0.02] px-5 py-3">
+        <div className="flex gap-6">
+          {Array.from({ length: cols }).map((_, c) => (
+            <Skeleton key={c} className="h-3 w-16" />
+          ))}
+        </div>
+      </div>
+      <div className="divide-y divide-white/5">
+        {Array.from({ length: rows }).map((_, r) => (
+          <div key={r} className="flex items-center gap-6 px-5 py-3.5">
+            {Array.from({ length: cols }).map((_, c) => (
+              <Skeleton key={c} className={`h-4 ${c === 0 ? "w-44" : "w-20"}`} />
+            ))}
+          </div>
+        ))}
+      </div>
+    </Panel>
+  );
+}
+
+export function SkeletonRows({ rows = 6 }: { rows?: number }) {
+  return (
+    <Panel>
+      <div className="divide-y divide-white/5">
+        {Array.from({ length: rows }).map((_, r) => (
+          <div key={r} className="flex items-center gap-4 px-5 py-3.5">
+            <Skeleton className="h-5 w-5 shrink-0 rounded" />
+            <Skeleton className="h-4 flex-1" />
+            <Skeleton className="h-4 w-24" />
+          </div>
+        ))}
+      </div>
+    </Panel>
+  );
+}
+
+export function SkeletonForm() {
+  return (
+    <div className="mx-auto max-w-5xl">
+      <Skeleton className="mb-2 h-4 w-40" />
+      <Skeleton className="mb-6 h-7 w-56" />
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_300px]">
+        <div className="space-y-6">
+          <div className="rounded-xl border border-white/5 bg-white/[0.02] p-5">
+            <div className="space-y-5">
+              {Array.from({ length: 4 }).map((_, i) => (
+                <div key={i} className="space-y-2">
+                  <Skeleton className="h-3.5 w-24" />
+                  <Skeleton className="h-10 w-full" />
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+        <div className="space-y-6">
+          <div className="rounded-xl border border-white/5 bg-white/[0.02] p-5">
+            <Skeleton className="mx-auto mb-4 aspect-[3/4] w-full max-w-[220px]" />
+            <Skeleton className="h-10 w-full" />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export const Empty = ({
   icon,
   title,
