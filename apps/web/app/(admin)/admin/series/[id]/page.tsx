@@ -3,8 +3,9 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { API_URL, Btn, Spinner, errMsg, inputCls, useToast } from "../../_components/ui";
+import { API_URL, Btn, SkeletonForm, errMsg, inputCls, useToast } from "../../_components/ui";
 import { CoverUploader } from "../../_components/CoverUploader";
+import { coverUrl } from "@/lib/api";
 import type { Series } from "../../_components/SeriesForm";
 
 /**
@@ -211,7 +212,7 @@ export default function SeriesEditorPage() {
     }
   };
 
-  if (loading) return <Spinner label="Carregando série…" />;
+  if (loading) return <SkeletonForm />;
 
   if (loadError)
     return (
@@ -224,7 +225,7 @@ export default function SeriesEditorPage() {
     );
 
   const errCls = (k: keyof Form) => (errors[k] ? "!border-red-400/50" : "");
-  const showCover = form.cover_url && !coverBroken;
+  const showCover = (form.cover_url || coverUrl(form.cover_storage_key)) && !coverBroken;
 
   return (
     <div className="mx-auto max-w-5xl">
@@ -295,7 +296,7 @@ export default function SeriesEditorPage() {
               {showCover ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
-                  src={form.cover_url}
+                  src={form.cover_url || coverUrl(form.cover_storage_key) || ""}
                   alt="Pré-visualização da capa"
                   className="h-full w-full object-cover"
                   onError={() => setCoverBroken(true)}
@@ -308,7 +309,7 @@ export default function SeriesEditorPage() {
             </div>
             <Field label="Upload de capa">
               <CoverUploader
-                coverUrl={form.cover_url || null}
+                 coverUrl={form.cover_url || coverUrl(form.cover_storage_key) || null}
                 onUploaded={(url, key) => {
                   set("cover_url", url);
                   set("cover_storage_key", key);

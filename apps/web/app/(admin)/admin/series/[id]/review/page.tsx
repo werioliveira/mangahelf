@@ -41,6 +41,7 @@ import {
   Icon,
   PageHeader,
   Spinner,
+  SkeletonRows,
   apiFetch,
   inputCls,
   useToast,
@@ -711,7 +712,7 @@ export default function ReviewPage() {
 
   /* ---------- render ---------- */
 
-  if (loading) return <Spinner label={`Carregando revisão${ELL}`} />;
+  if (loading) return <SkeletonRows rows={8} />;
 
   if (error)
     return (

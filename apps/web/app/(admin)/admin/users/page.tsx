@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import {
-  API_URL, Badge, Btn, Empty, Field, Icon, Modal, PageHeader, Panel, SearchBox, Segmented, Spinner, Th,
+  API_URL, Badge, Btn, Empty, Field, Icon, Modal, PageHeader, Panel, SearchBox, Segmented, SkeletonTable, Th,
   errMsg, fmtDate, inputCls, useToast, StatCard, type Tone,
 } from "../_components/ui";
 
@@ -116,7 +116,7 @@ export default function UsersPage() {
     </Btn>
   );
 
-  if (loading) return <Spinner label="Carregando usuários…" />;
+  if (loading) return <SkeletonTable rows={8} cols={6} />;
 
   return (
     <div className="mx-auto max-w-7xl space-y-6">

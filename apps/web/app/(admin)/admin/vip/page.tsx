@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  API_URL, Badge, Btn, Empty, Field, Icon, Modal, PageHeader, Panel, SearchBox, Spinner, Th,
+  API_URL, Badge, Btn, Empty, Field, Icon, Modal, PageHeader, Panel, SearchBox, SkeletonTable, Th,
   errMsg, fmtDate, inputCls, useToast,
 } from "../_components/ui";
 import { useEffect, useMemo, useState } from "react";
@@ -133,7 +133,7 @@ export default function VipPage() {
     }
   };
 
-  if (loading) return <Spinner label="Carregando planos VIP…" />;
+  if (loading) return <SkeletonTable rows={6} cols={4} />;
 
   return (
     <div className="mx-auto max-w-7xl space-y-6">

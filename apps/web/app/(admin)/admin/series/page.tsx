@@ -1,12 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  API_URL, Badge, Btn, Empty, Icon, Modal, PageHeader, Panel, SearchBox, Spinner, Th,
+  API_URL, Badge, Btn, Empty, Icon, Modal, PageHeader, Panel, SearchBox, SkeletonTable, Th,
   errMsg, fmtDate, useToast, type Tone,
 } from "../_components/ui";
 import type { Series } from "../_components/SeriesForm";
+import { coverUrl } from "@/lib/api";
 
 const ACCESS: Record<string, { label: string; tone: Tone }> = {
   public: { label: "Público", tone: "green" },
@@ -82,8 +83,14 @@ const newBtnCls =
 
 export default function SeriesPage() {
   const [items, setItems] = useState<Series[]>([]);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [hasMore, setHasMore] = useState(true);
+  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState("");
+  const sentinelRef = useRef<HTMLDivElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState("");
   const [filterAccess, setFilterAccess] = useState("all");
   const [filterStatus, setFilterStatus] = useState("all");
@@ -93,21 +100,49 @@ export default function SeriesPage() {
   const [busy, setBusy] = useState(false);
   const toast = useToast();
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (cur: string | null = null, append = false) => {
+    if (append) setLoadingMore(true);
+    else setLoading(true);
     try {
-      const res = await request("/admin/series");
-      setItems((await res.json()) ?? []);
+      const params = new URLSearchParams();
+      params.set("limit", "50");
+      if (cur) params.set("cursor", cur);
+      const res = await request(`/admin/series?${params.toString()}`);
+      const data = await res.json();
+      const newItems = Array.isArray(data) ? data : (Array.isArray(data?.items) ? data.items : []);
+      const next = Array.isArray(data) ? null : (data?.next_cursor ?? null);
+      const tot = Array.isArray(data) ? newItems.length : (typeof data?.total === "number" ? data.total : newItems.length);
+      setItems((prev) => {
+        const prevArr = Array.isArray(prev) ? prev : [];
+        return append ? [...prevArr, ...newItems] : newItems;
+      });
+      setCursor(next);
+      setHasMore(!!next && newItems.length > 0);
+      setTotal(tot || newItems.length);
       setError("");
     } catch (e) {
       setError(errMsg(e, "Erro ao carregar séries"));
     } finally {
       setLoading(false);
+      setLoadingMore(false);
     }
   }, []);
 
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => {
+    const el = sentinelRef.current;
+    if (!el) return;
+    const obs = new IntersectionObserver((entries) => {
+      if (entries[0].isIntersecting && hasMore && !loading && !loadingMore) {
+        load(cursor, true);
+      }
+    }, { root: containerRef.current, rootMargin: "200px" });
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [hasMore, loading, loadingMore, cursor, load]);
 
   // Mensagem deixada pelo editor ao salvar (o toast do editor some na navegação).
   useEffect(() => {
@@ -126,7 +161,7 @@ export default function SeriesPage() {
     setBusy(true);
     try {
       await request(`/admin/series/${toDelete.id}`, { method: "DELETE" });
-      setItems((p) => p.filter((s) => s.id !== toDelete.id));
+      setItems((p) => (Array.isArray(p) ? p : []).filter((s: any) => s.id !== toDelete.id));
       toast.show("Série excluída.");
       setToDelete(null);
     } catch (e) {
@@ -138,7 +173,8 @@ export default function SeriesPage() {
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return items.filter((s) => {
+    const safeItems = Array.isArray(items) ? items : ((items as any)?.items ?? []);
+    return (Array.isArray(safeItems) ? safeItems : []).filter((s: any) => {
       if (filterAccess !== "all" && s.access !== filterAccess) return false;
       if (filterStatus !== "all" && s.status !== filterStatus) return false;
       if (filterType !== "all" && s.type !== filterType) return false;
@@ -146,8 +182,8 @@ export default function SeriesPage() {
       return (
         s.title.toLowerCase().includes(q) ||
         s.slug.includes(q) ||
-        (s.alt_titles ?? []).some((t) => t.toLowerCase().includes(q)) ||
-        (s.authors ?? []).some((a) => a.name.toLowerCase().includes(q))
+        (s.alt_titles ?? []).some((t: string) => t.toLowerCase().includes(q)) ||
+        (s.authors ?? []).some((a: any) => a.name.toLowerCase().includes(q))
       );
     });
   }, [items, query, filterAccess, filterStatus, filterType]);
@@ -160,7 +196,7 @@ export default function SeriesPage() {
     setFilterType("all");
   };
 
-  if (loading) return <Spinner label="Carregando séries…" />;
+  if (loading) return <SkeletonTable rows={8} cols={7} />;
 
   const newBtn = (
     <Link href="/admin/series/new" className={newBtnCls}>
@@ -246,9 +282,10 @@ export default function SeriesPage() {
             action={items.length === 0 ? newBtn : undefined}
           />
         ) : (
-          <div className="overflow-x-auto">
+          <div ref={containerRef} className="max-h-[65vh] overflow-auto">
+            <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
-              <thead className="border-b border-white/5 bg-white/[0.02]">
+              <thead className="border-b border-white/5 bg-white/[0.02] sticky top-0 bg-[#111830] z-10">
                 <tr>
                   <Th>Série</Th>
                   <Th>Tipo</Th>
@@ -272,10 +309,10 @@ export default function SeriesPage() {
                           className="flex items-center gap-3 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/60"
                         >
                           <div className="relative h-16 w-11 shrink-0 overflow-hidden rounded-md bg-gradient-to-br from-indigo-500/30 to-sky-400/20 ring-1 ring-white/10">
-                            {s.cover_url ? (
+                            {s.cover_storage_key ? (
                               // eslint-disable-next-line @next/next/no-img-element
                               <img
-                                src={s.cover_url}
+                                src={coverUrl(s.cover_storage_key) ?? ""}
                                 alt={`Capa de ${s.title}`}
                                 className="h-full w-full object-cover"
                                 loading="lazy"
@@ -347,6 +384,8 @@ export default function SeriesPage() {
                 })}
               </tbody>
             </table>
+            </div>
+            <div ref={sentinelRef} className="h-1" />
           </div>
         )}
       </Panel>

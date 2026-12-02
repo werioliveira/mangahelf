@@ -5,7 +5,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import {
-  API_URL, Badge, Btn, Empty, Field, Icon, Modal, PageHeader, Panel, SearchBox, Spinner, Th,
+  API_URL, Badge, Btn, Empty, Field, Icon, Modal, PageHeader, Panel, SearchBox, SkeletonTable, Th,
   errMsg, fmtDate, inputCls, useToast, type Tone,
 } from "../_components/ui";
 
@@ -154,7 +154,7 @@ function SettingsPageInner() {
     }
   };
 
-  if (isLoading) return <Spinner label="Carregando configurações…" />;
+  if (isLoading) return <SkeletonTable rows={6} cols={4} />;
 
   if (error) {
     return (
