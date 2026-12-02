@@ -24,7 +24,7 @@ yarn-error.log*
 
 # Diretorio externo/desconhecido (nao comitar)
 base44html/
-
+designbase/
 # Node / Next.js
 node_modules/
 .next/

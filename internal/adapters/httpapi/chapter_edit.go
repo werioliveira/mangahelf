@@ -35,7 +35,7 @@ func (h *ChapterEditHandler) resolveConflict(w http.ResponseWriter, r *http.Requ
 	id := chi.URLParam(r, "id")
 	var in struct {
 		Action string `json:"action"`
-		Number *int   `json:"number"`
+		Number *float64 `json:"number"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		http.Error(w, "body invalido", http.StatusBadRequest)
