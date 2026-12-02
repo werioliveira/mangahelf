@@ -50,11 +50,14 @@ export default function SearchPage() {
         </div>
 
         {query && isLoading && (
-          <div className="flex items-center justify-center py-20">
-            <div className="flex flex-col items-center gap-3">
-              <div className="w-8 h-8 rounded-full border-2 border-primary border-t-transparent animate-spin"></div>
-              <p className="text-sm text-muted-foreground">Buscando títulos…</p>
-            </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+            {Array.from({ length: 10 }).map((_, i) => (
+              <div key={i} className="group flex-shrink-0 w-full">
+                <div className="relative w-full aspect-[3/4] rounded-xl overflow-hidden bg-secondary animate-pulse" />
+                <div className="mt-3 h-4 w-3/4 bg-secondary animate-pulse rounded" />
+                <div className="mt-1.5 h-3 w-1/2 bg-secondary animate-pulse rounded" />
+              </div>
+            ))}
           </div>
         )}
 
