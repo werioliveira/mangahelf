@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/mangashelf/mangashelf/internal/ports"
@@ -26,9 +27,11 @@ type Series struct {
 	PublicAt         string `json:"public_at,omitempty"`
 	CoverStorageKey  string `json:"cover_storage_key,omitempty"`
 	GroupID          string `json:"group_id,omitempty"`
-	ChapterCount     int    `json:"chapter_count"`
-	CreatedAt        string `json:"created_at"`
-	UpdatedAt        string `json:"updated_at"`
+	ChapterCount     int     `json:"chapter_count"`
+	RatingAvg        float64 `json:"rating_avg,omitempty"`
+	RatingCount      int     `json:"rating_count,omitempty"`
+	CreatedAt        string  `json:"created_at"`
+	UpdatedAt        string  `json:"updated_at"`
 }
 
 type CreateSeriesInput struct {
@@ -70,6 +73,65 @@ type SeriesService struct {
 
 func NewSeriesService(db *sql.DB, cache ports.Cache, st ports.MultipartStorage) *SeriesService {
 	return &SeriesService{db: db, cache: cache, st: st}
+}
+
+const seriesSelectCols = `s.id, s.title, s.slug, s.synopsis, s.type, s.status, s.demography, s.original_language, s.release_year, s.access, s.publication_status, s.published_at, s.public_at, s.cover_storage_key, s.group_id, COALESCE(s.rating_avg, 0), COALESCE(s.rating_count, 0), (SELECT COUNT(*) FROM chapters c WHERE c.series_id = s.id AND c.state = 'published'), s.created_at, s.updated_at`
+
+// scanSeries lê uma Series de uma linha do resultado da query (rows).
+func scanSeries(rows *sql.Rows) (Series, error) {
+	var st Series
+	var gid, coverKey sql.NullString
+	var pubAt, publishedAt sql.NullTime
+	var releaseYear sql.NullInt32
+	if err := rows.Scan(&st.ID, &st.Title, &st.Slug, &st.Synopsis, &st.Type, &st.Status, &st.Demography, &st.OriginalLanguage, &releaseYear, &st.Access, &st.PublicationStatus, &publishedAt, &pubAt, &coverKey, &gid, &st.RatingAvg, &st.RatingCount, &st.ChapterCount, &st.CreatedAt, &st.UpdatedAt); err != nil {
+		return Series{}, err
+	}
+	if releaseYear.Valid {
+		v := int(releaseYear.Int32)
+		st.ReleaseYear = &v
+	}
+	if pubAt.Valid {
+		st.PublicAt = pubAt.Time.Format("2006-01-02T15:04:05Z07:00")
+	}
+	if publishedAt.Valid {
+		st.PublishedAt = publishedAt.Time.Format("2006-01-02T15:04:05Z07:00")
+	}
+	if coverKey.Valid {
+		st.CoverStorageKey = coverKey.String
+	}
+	if gid.Valid {
+		st.GroupID = gid.String
+	}
+	return st, nil
+}
+
+// scanSeriesRow lê uma Series de um QueryRow (usa Scan diretamente).
+func scanSeriesRow(row *sql.Row) (Series, error) {
+	var st Series
+	var gid, coverKey sql.NullString
+	var pubAt, publishedAt sql.NullTime
+	var releaseYear sql.NullInt32
+	err := row.Scan(&st.ID, &st.Title, &st.Slug, &st.Synopsis, &st.Type, &st.Status, &st.Demography, &st.OriginalLanguage, &releaseYear, &st.Access, &st.PublicationStatus, &publishedAt, &pubAt, &coverKey, &gid, &st.RatingAvg, &st.RatingCount, &st.ChapterCount, &st.CreatedAt, &st.UpdatedAt)
+	if err != nil {
+		return Series{}, err
+	}
+	if releaseYear.Valid {
+		v := int(releaseYear.Int32)
+		st.ReleaseYear = &v
+	}
+	if pubAt.Valid {
+		st.PublicAt = pubAt.Time.Format("2006-01-02T15:04:05Z07:00")
+	}
+	if publishedAt.Valid {
+		st.PublishedAt = publishedAt.Time.Format("2006-01-02T15:04:05Z07:00")
+	}
+	if coverKey.Valid {
+		st.CoverStorageKey = coverKey.String
+	}
+	if gid.Valid {
+		st.GroupID = gid.String
+	}
+	return st, nil
 }
 
 func (s *SeriesService) Create(ctx context.Context, in CreateSeriesInput) (Series, error) {
@@ -153,7 +215,7 @@ func (s *SeriesService) Create(ctx context.Context, in CreateSeriesInput) (Serie
 }
 
 func (s *SeriesService) List(ctx context.Context, publicOnly bool) ([]Series, error) {
-	query := `SELECT s.id, s.title, s.slug, s.synopsis, s.type, s.status, s.demography, s.original_language, s.release_year, s.access, s.publication_status, s.published_at, s.public_at, s.cover_storage_key, s.group_id, (SELECT COUNT(*) FROM chapters c WHERE c.series_id = s.id AND c.state = 'published'), s.created_at, s.updated_at FROM series s`
+	query := `SELECT ` + seriesSelectCols + ` FROM series s`
 	args := []any{}
 	if publicOnly {
 		query += " WHERE publication_status=$1"
@@ -167,28 +229,9 @@ func (s *SeriesService) List(ctx context.Context, publicOnly bool) ([]Series, er
 	defer rows.Close()
 	var out []Series
 	for rows.Next() {
-		var st Series
-		var gid, coverKey sql.NullString
-		var pubAt, publishedAt sql.NullTime
-		var releaseYear sql.NullInt32
-		if err := rows.Scan(&st.ID, &st.Title, &st.Slug, &st.Synopsis, &st.Type, &st.Status, &st.Demography, &st.OriginalLanguage, &releaseYear, &st.Access, &st.PublicationStatus, &publishedAt, &pubAt, &coverKey, &gid, &st.ChapterCount, &st.CreatedAt, &st.UpdatedAt); err != nil {
+		st, err := scanSeries(rows)
+		if err != nil {
 			return nil, err
-		}
-		if releaseYear.Valid {
-			v := int(releaseYear.Int32)
-			st.ReleaseYear = &v
-		}
-		if pubAt.Valid {
-			st.PublicAt = pubAt.Time.Format("2006-01-02T15:04:05Z07:00")
-		}
-		if publishedAt.Valid {
-			st.PublishedAt = publishedAt.Time.Format("2006-01-02T15:04:05Z07:00")
-		}
-		if coverKey.Valid {
-			st.CoverStorageKey = coverKey.String
-		}
-		if gid.Valid {
-			st.GroupID = gid.String
 		}
 		out = append(out, st)
 	}
@@ -205,7 +248,7 @@ func (s *SeriesService) GetByIDs(ctx context.Context, ids []string) ([]Series, e
 		placeholders[i] = fmt.Sprintf("$%d", i+1)
 		args[i] = id
 	}
-	query := `SELECT id, title, slug, synopsis, type, status, demography, original_language, release_year, access, publication_status, published_at, public_at, cover_storage_key, group_id, (SELECT COUNT(*) FROM chapters c WHERE c.series_id = series.id AND c.state = 'published'), created_at, updated_at FROM series WHERE id IN (` + strings.Join(placeholders, ",") + `) ORDER BY created_at DESC`
+	query := `SELECT ` + seriesSelectCols + ` FROM series s WHERE id IN (` + strings.Join(placeholders, ",") + `) ORDER BY created_at DESC`
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
@@ -213,28 +256,9 @@ func (s *SeriesService) GetByIDs(ctx context.Context, ids []string) ([]Series, e
 	defer rows.Close()
 	var out []Series
 	for rows.Next() {
-		var st Series
-		var gid, coverKey sql.NullString
-		var pubAt, publishedAt sql.NullTime
-		var releaseYear sql.NullInt32
-		if err := rows.Scan(&st.ID, &st.Title, &st.Slug, &st.Synopsis, &st.Type, &st.Status, &st.Demography, &st.OriginalLanguage, &releaseYear, &st.Access, &st.PublicationStatus, &publishedAt, &pubAt, &coverKey, &gid, &st.ChapterCount, &st.CreatedAt, &st.UpdatedAt); err != nil {
+		st, err := scanSeries(rows)
+		if err != nil {
 			return nil, err
-		}
-		if releaseYear.Valid {
-			v := int(releaseYear.Int32)
-			st.ReleaseYear = &v
-		}
-		if pubAt.Valid {
-			st.PublicAt = pubAt.Time.Format("2006-01-02T15:04:05Z07:00")
-		}
-		if publishedAt.Valid {
-			st.PublishedAt = publishedAt.Time.Format("2006-01-02T15:04:05Z07:00")
-		}
-		if coverKey.Valid {
-			st.CoverStorageKey = coverKey.String
-		}
-		if gid.Valid {
-			st.GroupID = gid.String
 		}
 		out = append(out, st)
 	}
@@ -242,65 +266,19 @@ func (s *SeriesService) GetByIDs(ctx context.Context, ids []string) ([]Series, e
 }
 
 func (s *SeriesService) Get(ctx context.Context, id string) (Series, error) {
-	var st Series
-	var gid, coverKey sql.NullString
-	var pubAt, publishedAt sql.NullTime
-	var releaseYear sql.NullInt32
-	err := s.db.QueryRowContext(ctx,
-		`SELECT id, title, slug, synopsis, type, status, demography, original_language, release_year, access, publication_status, published_at, public_at, cover_storage_key, group_id, created_at, updated_at FROM series WHERE id=$1`,
+	row := s.db.QueryRowContext(ctx,
+		`SELECT `+seriesSelectCols+` FROM series s WHERE s.id=$1`,
 		id,
-	).Scan(&st.ID, &st.Title, &st.Slug, &st.Synopsis, &st.Type, &st.Status, &st.Demography, &st.OriginalLanguage, &releaseYear, &st.Access, &st.PublicationStatus, &publishedAt, &pubAt, &coverKey, &gid, &st.CreatedAt, &st.UpdatedAt)
-	if err != nil {
-		return Series{}, err
-	}
-	if releaseYear.Valid {
-		v := int(releaseYear.Int32)
-		st.ReleaseYear = &v
-	}
-	if pubAt.Valid {
-		st.PublicAt = pubAt.Time.Format("2006-01-02T15:04:05Z07:00")
-	}
-	if publishedAt.Valid {
-		st.PublishedAt = publishedAt.Time.Format("2006-01-02T15:04:05Z07:00")
-	}
-	if coverKey.Valid {
-		st.CoverStorageKey = coverKey.String
-	}
-	if gid.Valid {
-		st.GroupID = gid.String
-	}
-	return st, nil
+	)
+	return scanSeriesRow(row)
 }
 
 func (s *SeriesService) GetBySlug(ctx context.Context, slug string) (Series, error) {
-	var st Series
-	var gid, coverKey sql.NullString
-	var pubAt, publishedAt sql.NullTime
-	var releaseYear sql.NullInt32
-	err := s.db.QueryRowContext(ctx,
-		`SELECT s.id, s.title, s.slug, s.synopsis, s.type, s.status, s.demography, s.original_language, s.release_year, s.access, s.publication_status, s.published_at, s.public_at, s.cover_storage_key, s.group_id, (SELECT COUNT(*) FROM chapters c WHERE c.series_id = s.id AND c.state = 'published'), s.created_at, s.updated_at FROM series s WHERE s.slug=$1`,
+	row := s.db.QueryRowContext(ctx,
+		`SELECT `+seriesSelectCols+` FROM series s WHERE s.slug=$1`,
 		slug,
-	).Scan(&st.ID, &st.Title, &st.Slug, &st.Synopsis, &st.Type, &st.Status, &st.Demography, &st.OriginalLanguage, &releaseYear, &st.Access, &st.PublicationStatus, &publishedAt, &pubAt, &coverKey, &gid, &st.ChapterCount, &st.CreatedAt, &st.UpdatedAt)
-	if err != nil {
-		return Series{}, err
-	}
-	if releaseYear.Valid {
-		v := int(releaseYear.Int32)
-		st.ReleaseYear = &v
-	}
-	if pubAt.Valid {
-		st.PublicAt = pubAt.Time.Format("2006-01-02T15:04:05Z07:00")
-	}
-	if publishedAt.Valid {
-		st.PublishedAt = publishedAt.Time.Format("2006-01-02T15:04:05Z07:00")
-	}
-	if coverKey.Valid {
-		st.CoverStorageKey = coverKey.String
-	}
-	if gid.Valid {
-		st.GroupID = gid.String
-	}
-	return st, nil
+	)
+	return scanSeriesRow(row)
 }
 
 func (s *SeriesService) Update(ctx context.Context, id string, in UpdateSeriesInput) (Series, error) {
@@ -401,3 +379,48 @@ func (s *SeriesService) invalidateCache(ctx context.Context, id string) {
 }
 
 var _ = ports.User{}
+func (s *SeriesService) ListFiltered(ctx context.Context, publicOnly bool, q, typ, status, access string, limit, offset int) ([]Series, int, error) {
+	base := ` FROM series s WHERE 1=1`
+	args := []any{}
+	n := 1
+	if publicOnly {
+		base += " AND publication_status=$" + strconv.Itoa(n)
+		args = append(args, "published"); n++
+	}
+	if q != "" {
+		base += " AND s.title ILIKE $" + strconv.Itoa(n)
+		args = append(args, "%"+q+"%"); n++
+	}
+	if typ != "" {
+		base += " AND s.type=$" + strconv.Itoa(n)
+		args = append(args, typ); n++
+	}
+	if status != "" {
+		base += " AND s.status=$" + strconv.Itoa(n)
+		args = append(args, status); n++
+	}
+	if access != "" {
+		base += " AND s.access=$" + strconv.Itoa(n)
+		args = append(args, access); n++
+	}
+	var total int
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*)"+base, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	query := `SELECT ` + seriesSelectCols + base + " ORDER BY created_at DESC LIMIT $" + strconv.Itoa(n) + " OFFSET $" + strconv.Itoa(n+1)
+	args = append(args, limit, offset)
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	var out []Series
+	for rows.Next() {
+		st, err := scanSeries(rows)
+		if err != nil {
+			return nil, 0, err
+		}
+		out = append(out, st)
+	}
+	return out, total, rows.Err()
+}
