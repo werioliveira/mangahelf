@@ -1,13 +1,13 @@
 import Link from "next/link";
-import { Search, Bell, User, Shield, Crown } from "lucide-react";
+import { Search, User, Shield, Crown } from "lucide-react";
 import { ProfileDropdown } from "./ProfileDropdown";
+import { NotificationBell } from "./NotificationBell";
 import { MobileMenu } from "./MobileMenu";
 
 const links = [
   { href: "/", label: "Home" },
   { href: "/library", label: "Biblioteca" },
   { href: "/favorites", label: "Favoritos" },
-  { href: "/ranking", label: "Ranking 🏆" },
 ];
 
 export function Logo({ size = "text-xl md:text-2xl" }: { size?: string }) {
@@ -60,9 +60,7 @@ export function Header() {
             <Link href="/library" aria-label="Buscar" className={iconBtn}>
               <Search className="w-4 h-4" />
             </Link>
-            <button aria-label="Notificações" className={iconBtn}>
-              <Bell className="w-4 h-4" />
-            </button>
+            <NotificationBell />
             <ProfileDropdown />
             <Link
               href="/admin"

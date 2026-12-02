@@ -8,7 +8,6 @@ const links = [
   { href: "/", label: "Home" },
   { href: "/library", label: "Biblioteca" },
   { href: "/favorites", label: "Favoritos" },
-  { href: "/ranking", label: "Ranking 🏆" },
   { href: "/vip", label: "VIP", vip: true },
   { href: "/profile", label: "Perfil" },
   { href: "/admin", label: "Admin" },

@@ -3,8 +3,9 @@
 import { useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { Star } from "lucide-react";
 import { Countdown } from "./Countdown";
+import { StarRating } from "./StarRating";
+import { Star } from "lucide-react";
 
 export interface ManhwaCardProps {
   series: {
@@ -86,10 +87,8 @@ export function UpdateCard({ series, chapters }: ManhwaCardProps) {
           )}
 
           <div className="absolute bottom-2 left-2 flex items-center gap-1 rounded-md border border-[rgba(56,189,248,0.2)] bg-[rgba(8,13,22,0.85)] px-1.5 py-0.5">
-            <Star className="h-3 w-3 fill-[#38bdf8] text-[#38bdf8]" />
-            <span className="text-[11px] font-bold text-[#e0f2fe]">
-              {Number(series.rating).toFixed(1)}
-            </span>
+            <Star className="w-3 h-3 text-amber-400 fill-amber-400" />
+            <span className="text-[11px] font-bold text-[#e0f2fe]">{series.rating.toFixed(1)}</span>
           </div>
         </div>
 

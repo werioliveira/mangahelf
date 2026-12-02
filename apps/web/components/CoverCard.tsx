@@ -29,9 +29,12 @@ export function CoverCard({ series, rank }: { series: Series; rank?: number }) {
               </span>
             </div>
           </div>
-          <h3 className="mt-3 text-sm font-semibold text-foreground leading-tight line-clamp-2 group-hover:text-primary transition-colors">
-            {series.title}
-          </h3>
+           <h3 className="mt-3 text-sm font-semibold text-foreground leading-tight line-clamp-2 group-hover:text-primary transition-colors">
+             {series.title}
+           </h3>
+           {series.rating ? (
+             <p className="text-xs text-muted-foreground mt-1">★ {series.rating.toFixed(1)}</p>
+           ) : null}
         </div>
       </Link>
     </div>
