@@ -18,7 +18,8 @@ var ErrChapterNumberConflict = errors.New("numero de capitulo em conflito")
 type Chapter struct {
 	ID              string     `json:"id"`
 	SeriesID        string     `json:"series_id"`
-	Number          int        `json:"number"`
+	SeriesTitle     string     `json:"series_title,omitempty"`
+	Number          float64    `json:"number"`
 	Title           string     `json:"title,omitempty"`
 	State           string     `json:"state"`
 	Access          string     `json:"access"`
@@ -33,7 +34,7 @@ type Chapter struct {
 
 type CreateChapterInput struct {
 	SeriesID string  `json:"series_id"`
-	Number   int     `json:"number"`
+	Number   float64 `json:"number"`
 	Title    string  `json:"title,omitempty"`
 	State    string  `json:"state"`
 	Access   string  `json:"access"`
@@ -41,17 +42,17 @@ type CreateChapterInput struct {
 }
 
 type UpdateChapterInput struct {
-	Title    *string `json:"title,omitempty"`
-	Number   *int    `json:"number,omitempty"`
-	State    *string `json:"state,omitempty"`
-	Access   *string `json:"access,omitempty"`
-	PublicAt *string `json:"public_at,omitempty"`
+	Title    *string  `json:"title,omitempty"`
+	Number   *float64 `json:"number,omitempty"`
+	State    *string  `json:"state,omitempty"`
+	Access   *string  `json:"access,omitempty"`
+	PublicAt *string  `json:"public_at,omitempty"`
 }
 
 type ChapterService struct {
-	db  *sql.DB
+	db    *sql.DB
 	cache ports.Cache
-	st  ports.MultipartStorage
+	st    ports.MultipartStorage
 }
 
 func NewChapterService(db *sql.DB, cache ports.Cache, st ports.MultipartStorage) *ChapterService {
@@ -93,7 +94,7 @@ func (s *ChapterService) Create(ctx context.Context, in CreateChapterInput) (Cha
 	var id string
 	var publicAtInterface any = pubAt
 	err := s.db.QueryRowContext(ctx,
-		"INSERT INTO chapters (series_id, number, title, state, access, public_at, has_conflict, number_ambiguous) VALUES ($1, $2, $3, $4, $5, $6, false, false) RETURNING id, series_id, number::int, title, state, access, public_at, has_conflict, number_ambiguous, created_at, updated_at",
+		"INSERT INTO chapters (series_id, number, title, state, access, public_at, has_conflict, number_ambiguous) VALUES ($1, $2, $3, $4, $5, $6, false, false) RETURNING id, series_id, number, title, state, access, public_at, has_conflict, number_ambiguous, created_at, updated_at",
 		in.SeriesID, in.Number, in.Title, in.State, in.Access, publicAtInterface,
 	).Scan(&id, &in.SeriesID, &in.Number, &in.Title, &in.State, &in.Access, &publicAtInterface, new(bool), new(bool), new(string), new(string))
 	if err != nil {
@@ -107,7 +108,7 @@ func (s *ChapterService) Create(ctx context.Context, in CreateChapterInput) (Cha
 }
 
 func (s *ChapterService) List(ctx context.Context, seriesID string, publicOnly bool) ([]Chapter, error) {
-	query := `		SELECT c.id, c.series_id, c.number::int, c.title, c.state, c.access, c.public_at, c.scheduled_at, c.has_conflict, c.number_ambiguous, c.created_at, c.updated_at FROM chapters c`
+	query := `		SELECT c.id, c.series_id, c.number, c.title, c.state, c.access, c.public_at, c.scheduled_at, c.has_conflict, c.number_ambiguous, c.created_at, c.updated_at FROM chapters c`
 	args := []any{}
 	conds := []string{}
 	if seriesID != "" {
@@ -157,7 +158,7 @@ func (s *ChapterService) Get(ctx context.Context, id string) (Chapter, error) {
 	var pubAt, schedAt sql.NullTime
 	var hasConflict, numberAmbiguous sql.NullBool
 	err := s.db.QueryRowContext(ctx, `
-		SELECT c.id, c.series_id, c.number::int, c.title, c.state, c.access, c.public_at, c.scheduled_at, c.has_conflict, c.number_ambiguous, s.group_id, c.created_at, c.updated_at
+		SELECT c.id, c.series_id, c.number, c.title, c.state, c.access, c.public_at, c.scheduled_at, c.has_conflict, c.number_ambiguous, s.group_id, c.created_at, c.updated_at
 		FROM chapters c
 		JOIN series s ON s.id = c.series_id
 		WHERE c.id=$1
@@ -282,7 +283,7 @@ func (s *ChapterService) Publish(ctx context.Context, id string) (Chapter, error
 	var seriesID string
 	var hasConflict, numberAmbiguous sql.NullBool
 	err = tx.QueryRowContext(ctx, `
-		SELECT c.id, c.series_id, c.number::int::text, c.title, c.state, c.access, c.public_at, c.has_conflict, c.number_ambiguous, c.created_at, c.updated_at
+		SELECT c.id, c.series_id, c.number::text, c.title, c.state, c.access, c.public_at, c.has_conflict, c.number_ambiguous, c.created_at, c.updated_at
 		FROM chapters c WHERE c.id=$1 FOR UPDATE`, id).
 		Scan(&ch.ID, &ch.SeriesID, &number, &ch.Title, &ch.State, &ch.Access, &pubAt, &hasConflict, &numberAmbiguous, &ch.CreatedAt, &ch.UpdatedAt)
 	if err == sql.ErrNoRows {
@@ -292,7 +293,7 @@ func (s *ChapterService) Publish(ctx context.Context, id string) (Chapter, error
 		return Chapter{}, err
 	}
 	if n, err := strconv.Atoi(number.String); err == nil {
-		ch.Number = n
+		ch.Number = float64(n)
 	}
 	seriesID = ch.SeriesID
 	if hasConflict.Valid {
@@ -454,7 +455,7 @@ func (s *ChapterService) Unpublish(ctx context.Context, id string) (Chapter, err
 	var seriesID string
 	var hasConflict, numberAmbiguous sql.NullBool
 	err = tx.QueryRowContext(ctx, `
-		SELECT c.id, c.series_id, c.number::int::text, c.title, c.state, c.access, c.public_at, c.has_conflict, c.number_ambiguous, c.created_at, c.updated_at
+		SELECT c.id, c.series_id, c.number::text, c.title, c.state, c.access, c.public_at, c.has_conflict, c.number_ambiguous, c.created_at, c.updated_at
 		FROM chapters c WHERE c.id=$1 FOR UPDATE`, id).
 		Scan(&ch.ID, &ch.SeriesID, &number, &ch.Title, &ch.State, &ch.Access, &pubAt, &hasConflict, &numberAmbiguous, &ch.CreatedAt, &ch.UpdatedAt)
 	if err == sql.ErrNoRows {
@@ -464,7 +465,7 @@ func (s *ChapterService) Unpublish(ctx context.Context, id string) (Chapter, err
 		return Chapter{}, err
 	}
 	if n, err := strconv.Atoi(number.String); err == nil {
-		ch.Number = n
+		ch.Number = float64(n)
 	}
 	seriesID = ch.SeriesID
 	if hasConflict.Valid {
@@ -517,7 +518,7 @@ func (s *ChapterService) Schedule(ctx context.Context, id string, scheduledAt ti
 	var seriesID string
 	var hasConflict, numberAmbiguous sql.NullBool
 	err = tx.QueryRowContext(ctx, `
-		SELECT c.id, c.series_id, c.number::int::text, c.title, c.state, c.access, c.public_at, c.scheduled_at, c.has_conflict, c.number_ambiguous, c.created_at, c.updated_at
+		SELECT c.id, c.series_id, c.number::text, c.title, c.state, c.access, c.public_at, c.scheduled_at, c.has_conflict, c.number_ambiguous, c.created_at, c.updated_at
 		FROM chapters c WHERE c.id=$1 FOR UPDATE`, id).
 		Scan(&ch.ID, &ch.SeriesID, &number, &ch.Title, &ch.State, &ch.Access, &pubAt, &schedAt, &hasConflict, &numberAmbiguous, &ch.CreatedAt, &ch.UpdatedAt)
 	if err == sql.ErrNoRows {
@@ -527,7 +528,7 @@ func (s *ChapterService) Schedule(ctx context.Context, id string, scheduledAt ti
 		return Chapter{}, err
 	}
 	if n, err := strconv.Atoi(number.String); err == nil {
-		ch.Number = n
+		ch.Number = float64(n)
 	}
 	seriesID = ch.SeriesID
 	if hasConflict.Valid {
@@ -567,7 +568,7 @@ func (s *ChapterService) Schedule(ctx context.Context, id string, scheduledAt ti
 func (s *ChapterService) PublishScheduled(ctx context.Context) ([]Chapter, error) {
 	now := time.Now()
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT c.id, c.series_id, c.number::int, c.title, c.state, c.access, c.public_at, c.scheduled_at, c.has_conflict, c.number_ambiguous, c.created_at, c.updated_at
+		SELECT c.id, c.series_id, c.number, c.title, c.state, c.access, c.public_at, c.scheduled_at, c.has_conflict, c.number_ambiguous, c.created_at, c.updated_at
 		FROM chapters c
 		WHERE c.state=$1 AND c.scheduled_at IS NOT NULL AND c.scheduled_at <= $2
 		FOR UPDATE`, uploadstate.ChapterScheduled, now)
@@ -658,22 +659,22 @@ func (s *ChapterService) invalidateCache(ctx context.Context, seriesID, chapterI
 	}
 }
 
-func (s *ChapterService) LookupBySeriesAndNumber(ctx context.Context, seriesSlug string, number int) (Chapter, error) {
+func (s *ChapterService) LookupBySeriesAndNumber(ctx context.Context, seriesSlug string, numberStr string) (Chapter, error) {
 	if seriesSlug == "" {
 		return Chapter{}, errors.New("series_slug e obrigatorio")
 	}
-	if number <= 0 {
-		return Chapter{}, errors.New("numero deve ser maior que zero")
+	if numberStr == "" {
+		return Chapter{}, errors.New("number e obrigatorio")
 	}
 	var ch Chapter
 	var pubAt, schedAt sql.NullTime
 	var hasConflict, numberAmbiguous sql.NullBool
 	err := s.db.QueryRowContext(ctx,
-		`SELECT c.id, c.series_id, c.number::int, c.title, c.state, c.access, c.public_at, c.scheduled_at, c.has_conflict, c.number_ambiguous, c.created_at, c.updated_at
+		`SELECT c.id, c.series_id, c.number, c.title, c.state, c.access, c.public_at, c.scheduled_at, c.has_conflict, c.number_ambiguous, c.created_at, c.updated_at
 		 FROM chapters c
 		 JOIN series s ON s.id = c.series_id
-		 WHERE s.slug=$1 AND c.number=$2`,
-		seriesSlug, number,
+		 WHERE s.slug=$1 AND c.number=$2::numeric`,
+		seriesSlug, numberStr,
 	).Scan(&ch.ID, &ch.SeriesID, &ch.Number, &ch.Title, &ch.State, &ch.Access, &pubAt, &schedAt, &hasConflict, &numberAmbiguous, new(string), new(string))
 	if err != nil {
 		return Chapter{}, err
@@ -693,4 +694,120 @@ func (s *ChapterService) LookupBySeriesAndNumber(ctx context.Context, seriesSlug
 	return ch, nil
 }
 
+// ListAdmin lista capitulos para moderacao com paginacao por cursor e offset.
+func (s *ChapterService) ListAdmin(ctx context.Context, seriesID, state, cursor string, limit, offset int) ([]Chapter, string, int, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	if offset < 0 {
+		offset = 0
+	}
 
+	cursorTime, cursorID, hasCursor, err := ParseCursor(cursor)
+	if err != nil {
+		return nil, "", 0, err
+	}
+
+	// build where
+	conds := []string{}
+	args := []any{}
+	n := 1
+	if seriesID != "" {
+		conds = append(conds, "c.series_id=$"+itoa(n))
+		args = append(args, seriesID)
+		n++
+	}
+	if state != "" && state != "all" {
+		conds = append(conds, "c.state=$"+itoa(n))
+		args = append(args, state)
+		n++
+	}
+	where := ""
+	if len(conds) > 0 {
+		where = " WHERE " + strings.Join(conds, " AND ")
+	}
+
+	var total int
+	countQ := "SELECT COUNT(*) FROM chapters c" + where
+	if err := s.db.QueryRowContext(ctx, countQ, args...).Scan(&total); err != nil {
+		return nil, "", 0, err
+	}
+
+	// cursor condition
+	if hasCursor {
+		cn := " AND (c.created_at, c.id) < ($" + itoa(n) + ", $" + itoa(n+1) + ")"
+		if where == "" {
+			where = " WHERE " + strings.TrimPrefix(cn, " AND ")
+		} else {
+			where += cn
+		}
+		args = append(args, cursorTime, cursorID)
+		n += 2
+	}
+
+	query := `SELECT c.id, c.series_id, COALESCE(s.title,''), c.number::text, c.title, c.state, c.access, c.public_at, c.scheduled_at, c.has_conflict, c.number_ambiguous, c.created_at, c.updated_at
+		FROM chapters c LEFT JOIN series s ON s.id = c.series_id` + where + `
+		ORDER BY c.created_at DESC, c.id DESC`
+	if !hasCursor && offset > 0 {
+		query += " OFFSET $" + itoa(n)
+		args = append(args, offset)
+		n++
+	}
+	query += " LIMIT $" + itoa(n)
+	args = append(args, limit+1)
+
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, "", 0, err
+	}
+	defer rows.Close()
+
+	var out []Chapter
+	for rows.Next() {
+		var ch Chapter
+		var pubAt, schedAt sql.NullTime
+		var hasConflict, numberAmbiguous sql.NullBool
+		var numStr string
+		var title sql.NullString
+		if err := rows.Scan(&ch.ID, &ch.SeriesID, &ch.SeriesTitle, &numStr, &title, &ch.State, &ch.Access, &pubAt, &schedAt, &hasConflict, &numberAmbiguous, &ch.CreatedAt, &ch.UpdatedAt); err != nil {
+			return nil, "", 0, err
+		}
+		if n, err := strconv.ParseFloat(numStr, 64); err == nil {
+			ch.Number = n
+		}
+		if title.Valid {
+			ch.Title = title.String
+		}
+		if pubAt.Valid {
+			ch.PublicAt = &pubAt.Time
+		}
+		if schedAt.Valid {
+			ch.ScheduledAt = &schedAt.Time
+		}
+		if hasConflict.Valid {
+			ch.HasConflict = hasConflict.Bool
+		}
+		if numberAmbiguous.Valid {
+			ch.NumberAmbiguous = numberAmbiguous.Bool
+		}
+		out = append(out, ch)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, "", 0, err
+	}
+
+	nextCursor := ""
+	if len(out) > limit {
+		out = out[:limit]
+		last := out[len(out)-1]
+		t, _ := time.Parse(time.RFC3339, last.CreatedAt)
+		if t.IsZero() {
+			t, _ = time.Parse(time.RFC3339Nano, last.CreatedAt)
+		}
+		nextCursor = EncodeCursor(t, last.ID)
+	}
+	if out == nil {
+		out = []Chapter{}
+	}
+	return out, nextCursor, total, nil
+}

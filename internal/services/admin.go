@@ -21,48 +21,93 @@ func NewAdminService(db *sql.DB) *AdminService {
 // chapter.publish, chapter.set_access, media.manage ou report.handle).
 func (s *AdminService) IsStaff(ctx context.Context, userID string) (bool, error) {
 	var exists bool
-    err := s.db.QueryRowContext(ctx,
-        `SELECT EXISTS(
+	err := s.db.QueryRowContext(ctx,
+		`SELECT EXISTS(
              SELECT 1 FROM user_roles ur
              JOIN role_permissions rp ON rp.role_id = ur.role_id
              WHERE ur.user_id = $1::uuid
                AND rp.permission_key IN ('chapter.publish','chapter.set_access','media.manage','report.handle')
         )`,
-        userID,
-    ).Scan(&exists)
+		userID,
+	).Scan(&exists)
 	if err != nil {
 		return false, err
 	}
 	return exists, nil
 }
 
-// SeriesAdmin representa uma serie para listagem administrativa.
-type SeriesAdmin struct {
-	ID          string `json:"id"`
-	Title       string `json:"title"`
-	Slug        string `json:"slug"`
-	Synopsis    string `json:"synopsis"`
-	Type        string `json:"type"`
-	Status            string `json:"status"`
-	Access            string `json:"access"`
-	PublicationStatus string `json:"publication_status"`
-	GroupID     string `json:"group_id,omitempty"`
-	State       string `json:"state"`
-	ChapterCount int   `json:"chapter_count"`
-	CreatedAt   string `json:"created_at"`
+// SeriesAdminPage e o resultado paginado de ListSeriesAdmin.
+type SeriesAdminPage struct {
+	Items      []SeriesAdmin `json:"items"`
+	NextCursor string        `json:"next_cursor,omitempty"`
+	Total      int           `json:"total"`
 }
 
-// ListSeriesAdmin lista todas as series para moderacao.
-func (s *AdminService) ListSeriesAdmin(ctx context.Context) ([]SeriesAdmin, error) {
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT s.id, s.title, s.slug, s.synopsis, s.type, s.status, s.access, s.publication_status, s.group_id,
+// ChapterAdminPage e o resultado paginado de ChapterService.ListAdmin.
+// (declarado em chapter.go)
+
+// SeriesAdmin representa uma serie para listagem administrativa.
+type SeriesAdmin struct {
+	ID                string `json:"id"`
+	Title             string `json:"title"`
+	Slug              string `json:"slug"`
+	Synopsis          string `json:"synopsis"`
+	Type              string `json:"type"`
+	Status            string `json:"status"`
+	Access            string `json:"access"`
+	CoverStorageKey   string `json:"cover_storage_key,omitempty"`
+	PublicationStatus string `json:"publication_status"`
+	GroupID           string `json:"group_id,omitempty"`
+	State             string `json:"state"`
+	ChapterCount      int    `json:"chapter_count"`
+	CreatedAt         string `json:"created_at"`
+}
+
+// ListSeriesAdmin lista series para moderacao com paginacao por cursor e offset.
+func (s *AdminService) ListSeriesAdmin(ctx context.Context, cursor string, limit, offset int) ([]SeriesAdmin, string, int, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	if offset < 0 {
+		offset = 0
+	}
+
+	cursorTime, cursorID, hasCursor, err := ParseCursor(cursor)
+	if err != nil {
+		return nil, "", 0, err
+	}
+
+	var total int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM series`).Scan(&total); err != nil {
+		return nil, "", 0, err
+	}
+
+	args := []any{}
+	n := 1
+	where := ""
+	if hasCursor {
+		where = " WHERE (s.created_at, s.id) < ($" + itoa(n) + ", $" + itoa(n+1) + ")"
+		args = append(args, cursorTime, cursorID)
+		n += 2
+	}
+
+	query := `SELECT s.id, s.title, s.slug, s.synopsis, s.type, s.status, s.access, s.cover_storage_key, s.publication_status, s.group_id,
 		       COUNT(c.id) as chapter_count, s.created_at
 		 FROM series s
-		 LEFT JOIN chapters c ON c.series_id = s.id
-		 GROUP BY s.id, s.title, s.slug, s.synopsis, s.type, s.status, s.access, s.publication_status, s.group_id, s.created_at
-		 ORDER BY s.created_at DESC`)
+		 LEFT JOIN chapters c ON c.series_id = s.id` + where + `
+		 GROUP BY s.id, s.title, s.slug, s.synopsis, s.type, s.status, s.access, s.cover_storage_key, s.publication_status, s.group_id, s.created_at
+		 ORDER BY s.created_at DESC, s.id DESC`
+	if !hasCursor && offset > 0 {
+		query += " OFFSET $" + itoa(n)
+		args = append(args, offset)
+		n++
+	}
+	query += " LIMIT $" + itoa(n)
+	args = append(args, limit+1)
+
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, err
+		return nil, "", 0, err
 	}
 	defer rows.Close()
 
@@ -71,27 +116,48 @@ func (s *AdminService) ListSeriesAdmin(ctx context.Context) ([]SeriesAdmin, erro
 		var se SeriesAdmin
 		var gid sql.NullString
 		var synopsis sql.NullString
-		if err := rows.Scan(&se.ID, &se.Title, &se.Slug, &synopsis, &se.Type, &se.Status, &se.Access, &se.PublicationStatus, &gid, &se.ChapterCount, &se.CreatedAt); err != nil {
-			return nil, err
+		var coverKey sql.NullString
+		if err := rows.Scan(&se.ID, &se.Title, &se.Slug, &synopsis, &se.Type, &se.Status, &se.Access, &coverKey, &se.PublicationStatus, &gid, &se.ChapterCount, &se.CreatedAt); err != nil {
+			return nil, "", 0, err
 		}
 		if synopsis.Valid {
 			se.Synopsis = synopsis.String
+		}
+		if coverKey.Valid {
+			se.CoverStorageKey = coverKey.String
 		}
 		if gid.Valid {
 			se.GroupID = gid.String
 		}
 		out = append(out, se)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, "", 0, err
+	}
+
+	nextCursor := ""
+	if len(out) > limit {
+		out = out[:limit]
+		last := out[len(out)-1]
+		t, _ := time.Parse(time.RFC3339, last.CreatedAt)
+		if t.IsZero() {
+			t, _ = time.Parse(time.RFC3339Nano, last.CreatedAt)
+		}
+		nextCursor = EncodeCursor(t, last.ID)
+	}
+	if out == nil {
+		out = []SeriesAdmin{}
+	}
+	return out, nextCursor, total, nil
 }
 
 // AdminChapterUpdate representa mudancas permitidas por admin em um capitulo.
 type AdminChapterUpdate struct {
-	State       *string `json:"state,omitempty"`
-	Access      *string `json:"access,omitempty"`
-	Title       *string `json:"title,omitempty"`
-	Number      *int    `json:"number,omitempty"`
-	ScheduledAt *string `json:"scheduled_at,omitempty"`
+	State       *string  `json:"state,omitempty"`
+	Access      *string  `json:"access,omitempty"`
+	Title       *string  `json:"title,omitempty"`
+	Number      *float64 `json:"number,omitempty"`
+	ScheduledAt *string  `json:"scheduled_at,omitempty"`
 }
 
 // UpdateChapterAdmin permite que staff edite um capitulo.
@@ -190,19 +256,40 @@ func (s *AdminService) UpdateChapterAdmin(ctx context.Context, chapterID string,
 
 // AdminUser representa um usuario para listagem administrativa.
 type AdminUser struct {
-	ID        string `json:"id"`
-	Email     string `json:"email"`
-	IsActive  bool   `json:"is_active"`
-	Roles     string `json:"roles,omitempty"`
-	HasVip    bool   `json:"has_vip"`
+	ID         string `json:"id"`
+	Email      string `json:"email"`
+	IsActive   bool   `json:"is_active"`
+	Roles      string `json:"roles,omitempty"`
+	HasVip     bool   `json:"has_vip"`
 	VipExpires string `json:"vip_expires,omitempty"`
-	CreatedAt string `json:"created_at"`
+	CreatedAt  string `json:"created_at"`
 }
 
 // ListUsersAdmin lista todos os usuarios para moderacao.
-func (s *AdminService) ListUsersAdmin(ctx context.Context) ([]AdminUser, error) {
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT u.id, u.email, u.status,
+func (s *AdminService) ListUsersAdmin(ctx context.Context, cursor string, limit, offset int) ([]AdminUser, string, int, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	cursorTime, cursorID, hasCursor, err := ParseCursor(cursor)
+	if err != nil {
+		return nil, "", 0, err
+	}
+	var total int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&total); err != nil {
+		return nil, "", 0, err
+	}
+	args := []any{}
+	n := 1
+	where := ""
+	if hasCursor {
+		where = " WHERE (u.created_at, u.id) < ($" + itoa(n) + ", $" + itoa(n+1) + ")"
+		args = append(args, cursorTime, cursorID)
+		n += 2
+	}
+	query := `SELECT u.id, u.email, u.status,
 		       COALESCE(string_agg(DISTINCT rp.permission_key, ','), '') as roles,
 		       CASE WHEN vm.expires_at > now() THEN true ELSE false END as has_vip,
 		       vm.expires_at as vip_expires,
@@ -210,25 +297,32 @@ func (s *AdminService) ListUsersAdmin(ctx context.Context) ([]AdminUser, error) 
 		 FROM users u
 		 LEFT JOIN user_roles ur ON ur.user_id = u.id
 		 LEFT JOIN role_permissions rp ON rp.role_id = ur.role_id
-		 LEFT JOIN vip_memberships vm ON vm.user_id = u.id AND vm.expires_at > now()
+		 LEFT JOIN vip_memberships vm ON vm.user_id = u.id AND vm.expires_at > now()` + where + `
 		 GROUP BY u.id, u.email, u.status, vm.expires_at, u.created_at
-		 ORDER BY u.created_at DESC`)
+		 ORDER BY u.created_at DESC, u.id DESC`
+	if !hasCursor && offset > 0 {
+		query += " OFFSET $" + itoa(n)
+		args = append(args, offset)
+		n++
+	}
+	query += " LIMIT $" + itoa(n)
+	args = append(args, limit+1)
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, err
+		return nil, "", 0, err
 	}
 	defer rows.Close()
-
 	var out []AdminUser
 	for rows.Next() {
-	var u AdminUser
-	var roles sql.NullString
-	var status string
-	var hasVip sql.NullBool
-	var vipExpires sql.NullTime
-	if err := rows.Scan(&u.ID, &u.Email, &status, &roles, &hasVip, &vipExpires, &u.CreatedAt); err != nil {
-		return nil, err
-	}
-	u.IsActive = (status == "active")
+		var u AdminUser
+		var roles sql.NullString
+		var status string
+		var hasVip sql.NullBool
+		var vipExpires sql.NullTime
+		if err := rows.Scan(&u.ID, &u.Email, &status, &roles, &hasVip, &vipExpires, &u.CreatedAt); err != nil {
+			return nil, "", 0, err
+		}
+		u.IsActive = (status == "active")
 		if roles.Valid {
 			u.Roles = roles.String
 		}
@@ -240,7 +334,23 @@ func (s *AdminService) ListUsersAdmin(ctx context.Context) ([]AdminUser, error) 
 		}
 		out = append(out, u)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, "", 0, err
+	}
+	nextCursor := ""
+	if len(out) > limit {
+		out = out[:limit]
+		last := out[len(out)-1]
+		t, _ := time.Parse(time.RFC3339, last.CreatedAt)
+		if t.IsZero() {
+			t, _ = time.Parse(time.RFC3339Nano, last.CreatedAt)
+		}
+		nextCursor = EncodeCursor(t, last.ID)
+	}
+	if out == nil {
+		out = []AdminUser{}
+	}
+	return out, nextCursor, total, nil
 }
 
 var _ = errors.New

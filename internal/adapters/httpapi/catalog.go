@@ -82,12 +82,27 @@ func decodeBody(r *http.Request, v any) error {
 
 func (h *CatalogHandler) listSeries(w http.ResponseWriter, r *http.Request) {
 	publicOnly := r.URL.Query().Get("public_only") == "true"
-	list, err := h.seriesSvc.List(r.Context(), publicOnly)
+	q := r.URL.Query().Get("q")
+	typ := r.URL.Query().Get("type")
+	status := r.URL.Query().Get("status")
+	access := r.URL.Query().Get("access")
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	list, total, err := h.seriesSvc.ListFiltered(r.Context(), publicOnly, q, typ, status, access, limit, offset)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, http.StatusOK, list)
+	writeJSON(w, http.StatusOK, map[string]any{"items": list, "total": total, "limit": limit, "offset": offset})
 }
 
 func (h *CatalogHandler) createSeries(w http.ResponseWriter, r *http.Request) {
@@ -226,12 +241,7 @@ func (h *CatalogHandler) lookupChapter(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "series_slug e number sao obrigatorios", http.StatusBadRequest)
 		return
 	}
-	number, err := strconv.Atoi(numberStr)
-	if err != nil || number <= 0 {
-		http.Error(w, "number invalido", http.StatusBadRequest)
-		return
-	}
-	ch, err := h.chapterSvc.LookupBySeriesAndNumber(r.Context(), seriesSlug, number)
+	ch, err := h.chapterSvc.LookupBySeriesAndNumber(r.Context(), seriesSlug, numberStr)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			http.Error(w, "capitulo nao encontrado", http.StatusNotFound)

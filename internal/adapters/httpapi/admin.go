@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/mangashelf/mangashelf/internal/authz"
@@ -40,21 +41,67 @@ func (h *AdminHandler) RegisterRoutes(r *authz.Router) {
 }
 
 func (h *AdminHandler) listSeries(w http.ResponseWriter, r *http.Request) {
-	list, err := h.adminSvc.ListSeriesAdmin(r.Context())
+	cursor := r.URL.Query().Get("cursor")
+	limit := 50
+	if v := r.URL.Query().Get("limit"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			limit = n
+		}
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	offset := 0
+	if v := r.URL.Query().Get("offset"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			offset = n
+		}
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	items, next, total, err := h.adminSvc.ListSeriesAdmin(r.Context(), cursor, limit, offset)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, http.StatusOK, list)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"items":       items,
+		"next_cursor": next,
+		"total":       total,
+	})
 }
 
 func (h *AdminHandler) listUsers(w http.ResponseWriter, r *http.Request) {
-	list, err := h.adminSvc.ListUsersAdmin(r.Context())
+	cursor := r.URL.Query().Get("cursor")
+	limit := 50
+	if v := r.URL.Query().Get("limit"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			limit = n
+		}
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	offset := 0
+	if v := r.URL.Query().Get("offset"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			offset = n
+		}
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	items, next, total, err := h.adminSvc.ListUsersAdmin(r.Context(), cursor, limit, offset)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, http.StatusOK, list)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"items":       items,
+		"next_cursor": next,
+		"total":       total,
+	})
 }
 
 func (h *AdminHandler) updateChapter(w http.ResponseWriter, r *http.Request) {
@@ -110,12 +157,40 @@ func (h *AdminHandler) updateUser(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *AdminHandler) listChapters(w http.ResponseWriter, r *http.Request) {
-	list, err := h.chapterSvc.List(r.Context(), "", false)
+	cursor := r.URL.Query().Get("cursor")
+	limit := 50
+	if v := r.URL.Query().Get("limit"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			limit = n
+		}
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	offset := 0
+	if v := r.URL.Query().Get("offset"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			offset = n
+		}
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	seriesID := r.URL.Query().Get("series_id")
+	if seriesID == "" {
+		seriesID = r.URL.Query().Get("series")
+	}
+	state := r.URL.Query().Get("state")
+	items, next, total, err := h.chapterSvc.ListAdmin(r.Context(), seriesID, state, cursor, limit, offset)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, http.StatusOK, list)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"items":       items,
+		"next_cursor": next,
+		"total":       total,
+	})
 }
 
 func (h *AdminHandler) createChapter(w http.ResponseWriter, r *http.Request) {
@@ -199,10 +274,10 @@ func (h *AdminHandler) bulkChapters(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"action": in.Action,
-		"total":  len(in.IDs),
-		"ok":     okCount,
-		"failed": len(in.IDs) - okCount,
+		"action":  in.Action,
+		"total":   len(in.IDs),
+		"ok":      okCount,
+		"failed":  len(in.IDs) - okCount,
 		"results": results,
 	})
 }
