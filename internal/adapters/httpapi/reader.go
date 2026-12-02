@@ -16,11 +16,11 @@ import (
 )
 
 type PageResponse struct {
-	Number      int    `json:"number"`
-	URL         string `json:"url"`
-	Width       int    `json:"width"`
-	Height      int    `json:"height"`
-	StorageKey  string `json:"storage_key,omitempty"`
+	Number     int    `json:"number"`
+	URL        string `json:"url"`
+	Width      int    `json:"width"`
+	Height     int    `json:"height"`
+	StorageKey string `json:"storage_key,omitempty"`
 }
 
 type ReaderHandler struct {
@@ -29,10 +29,11 @@ type ReaderHandler struct {
 	authSvc    *services.AuthService
 	accessSvc  *services.AccessResolver
 	st         ports.Storage
+	rankingSvc *services.RankingService
 }
 
-func NewReaderHandler(pageSvc *services.PageService, imageSvc *services.ImageURLBuilder, authSvc *services.AuthService, accessSvc *services.AccessResolver, st ports.Storage) *ReaderHandler {
-	return &ReaderHandler{pageSvc: pageSvc, imageSvc: imageSvc, authSvc: authSvc, accessSvc: accessSvc, st: st}
+func NewReaderHandler(pageSvc *services.PageService, imageSvc *services.ImageURLBuilder, authSvc *services.AuthService, accessSvc *services.AccessResolver, st ports.Storage, rankingSvc *services.RankingService) *ReaderHandler {
+	return &ReaderHandler{pageSvc: pageSvc, imageSvc: imageSvc, authSvc: authSvc, accessSvc: accessSvc, st: st, rankingSvc: rankingSvc}
 }
 
 func (h *ReaderHandler) RegisterRoutes(r *authz.Router) {
@@ -94,6 +95,16 @@ func (h *ReaderHandler) pages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Registra view (leitura) da serie para o ranking.
+	if h.rankingSvc != nil {
+		chInfo, err := h.accessSvc.ChapterInfo(r.Context(), chapterID)
+		if err == nil && chInfo != nil {
+			if err := h.rankingSvc.RecordView(r.Context(), chInfo.SeriesID, userID, r.RemoteAddr, r.UserAgent()); err != nil {
+				slog.Warn("falha ao registrar view", "chapterId", chapterID, "seriesId", chInfo.SeriesID, "err", err)
+			}
+		}
+	}
+
 	pages, err := h.pageSvc.List(r.Context(), chapterID)
 	if err != nil {
 		slog.Error("pages List erro", "chapterId", chapterID, "err", err)
@@ -117,11 +128,11 @@ func (h *ReaderHandler) pages(w http.ResponseWriter, r *http.Request) {
 			u = ""
 		}
 		out[i] = PageResponse{
-			Number:      p.Number,
-			URL:         u,
-			Width:       p.Width,
-			Height:      p.Height,
-			StorageKey:  p.StorageKey,
+			Number:     p.Number,
+			URL:        u,
+			Width:      p.Width,
+			Height:     p.Height,
+			StorageKey: p.StorageKey,
 		}
 	}
 	writeJSON(w, http.StatusOK, out)

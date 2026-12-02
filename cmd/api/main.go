@@ -34,14 +34,14 @@ import (
 	"github.com/mangashelf/mangashelf/internal/adapters/search/postgres"
 	"github.com/mangashelf/mangashelf/internal/adapters/storage/local"
 	"github.com/mangashelf/mangashelf/internal/adapters/storage/s3"
-	"github.com/mangashelf/mangashelf/internal/auth"
 	"github.com/mangashelf/mangashelf/internal/audit"
+	"github.com/mangashelf/mangashelf/internal/auth"
+	"github.com/mangashelf/mangashelf/internal/authz"
 	"github.com/mangashelf/mangashelf/internal/config"
+	"github.com/mangashelf/mangashelf/internal/ports"
 	"github.com/mangashelf/mangashelf/internal/queue"
 	"github.com/mangashelf/mangashelf/internal/services"
 	"github.com/mangashelf/mangashelf/internal/services/oidc"
-	"github.com/mangashelf/mangashelf/internal/authz"
-	"github.com/mangashelf/mangashelf/internal/ports"
 )
 
 func main() {
@@ -189,12 +189,12 @@ func main() {
 	switch cfg.StorageDriver {
 	case "s3":
 		st, err := s3.New(s3.S3Config{
-			Endpoint:        cfg.S3Endpoint,
-			Region:          cfg.S3Region,
-			Bucket:          cfg.S3Bucket,
-			AccessKey:       cfg.S3AccessKey,
-			SecretKey:       cfg.S3SecretKey,
-			ForcePathStyle:  cfg.S3ForcePathStyle,
+			Endpoint:       cfg.S3Endpoint,
+			Region:         cfg.S3Region,
+			Bucket:         cfg.S3Bucket,
+			AccessKey:      cfg.S3AccessKey,
+			SecretKey:      cfg.S3SecretKey,
+			ForcePathStyle: cfg.S3ForcePathStyle,
 		})
 		if err != nil {
 			slog.Error("falha ao inicializar storage s3", "err", err)
@@ -313,15 +313,40 @@ func main() {
 		catalogHandler.RegisterRoutes(authzRouter)
 		slog.Info("rotas de catalogo registradas")
 
+		rankingSvc := services.NewRankingService(db, cache)
+		rankingHandler := httpapi.NewRankingHandler(rankingSvc)
+		rankingHandler.RegisterRoutes(authzRouter)
+		slog.Info("rotas de ranking registradas")
+
+		favSvc := services.NewFavoriteService(db)
+		favoritesHandler := httpapi.NewFavoritesHandler(favSvc, seriesSvc, authSvc)
+		favoritesHandler.RegisterRoutes(authzRouter)
+		slog.Info("rotas de favoritos registradas")
+
+		readingHistorySvc := services.NewReadingHistoryService(db)
+		readingHistoryHandler := httpapi.NewReadingHistoryHandler(readingHistorySvc, authSvc)
+		readingHistoryHandler.RegisterRoutes(authzRouter)
+		slog.Info("rotas de historico de leitura registradas")
+
+		chapterCommentSvc := services.NewChapterCommentService(db)
+		chapterCommentHandler := httpapi.NewChapterCommentHandler(chapterCommentSvc, authSvc)
+		chapterCommentHandler.RegisterRoutes(authzRouter)
+		slog.Info("rotas de comentarios registradas")
+
+		ratingSvc := services.NewRatingService(db)
+		ratingHandler := httpapi.NewRatingHandler(ratingSvc, seriesSvc, authSvc)
+		ratingHandler.RegisterRoutes(authzRouter)
+		slog.Info("rotas de avaliacao registradas")
+
 		mediaSvc := services.NewMediaService(db, storage, cfg, authSvc)
 		mediaHandler := httpapi.NewMediaHandler(mediaSvc, authSvc)
 		mediaHandler.RegisterRoutes(authzRouter)
 		slog.Info("rotas de upload registradas")
 
-	pageSvc := services.NewPageService(db)
-	imageSvc := services.NewImageURLBuilder(cfg)
-	accessSvc := services.NewAccessResolver(db).WithAuthz(authzResolver)
-	readerHandler := httpapi.NewReaderHandler(pageSvc, imageSvc, authSvc, accessSvc, storage)
+		pageSvc := services.NewPageService(db)
+		imageSvc := services.NewImageURLBuilder(cfg)
+		accessSvc := services.NewAccessResolver(db).WithAuthz(authzResolver)
+		readerHandler := httpapi.NewReaderHandler(pageSvc, imageSvc, authSvc, accessSvc, storage, rankingSvc)
 		readerHandler.RegisterRoutes(authzRouter)
 		slog.Info("rotas de leitor registradas")
 
@@ -794,18 +819,18 @@ func runMigrations(ctx context.Context, pool *pgxpool.Pool) error {
 		return err
 	}
 	if count == 0 {
-	knownMigrations := []string{
-		"0001_core",
-		"0011_search_vector",
-		"0012_authz_status",
-		"0013_cms_seed",
-		"0015_auth_hardening",
-		"0016_group_series_fk",
-		"0017_upload_pipeline",
-		"0018_worker_states",
-		"0019_upload_item_warning",
-		"0020_upload_state",
-	}
+		knownMigrations := []string{
+			"0001_core",
+			"0011_search_vector",
+			"0012_authz_status",
+			"0013_cms_seed",
+			"0015_auth_hardening",
+			"0016_group_series_fk",
+			"0017_upload_pipeline",
+			"0018_worker_states",
+			"0019_upload_item_warning",
+			"0020_upload_state",
+		}
 		for _, name := range knownMigrations {
 			_, _ = pool.Exec(ctx, `INSERT INTO schema_migrations (name) VALUES ($1) ON CONFLICT DO NOTHING`, name)
 		}

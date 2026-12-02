@@ -13,7 +13,7 @@ import (
 //   - renumber: move para o prÃ³ximo nÃºmero livre e limpa has_conflict.
 //   - confirm:  mantÃ©m o nÃºmero atual e limpa has_conflict/number_ambiguous.
 //   - skip:     mantÃ©m em needs_review (nÃ£o publica) e limpa as flags.
-func (s *ChapterService) ResolveConflict(ctx context.Context, id, action string, number *int) (Chapter, error) {
+func (s *ChapterService) ResolveConflict(ctx context.Context, id, action string, number *float64) (Chapter, error) {
 	ch, err := s.Get(ctx, id)
 	if err != nil {
 		return Chapter{}, err
@@ -25,11 +25,11 @@ func (s *ChapterService) ResolveConflict(ctx context.Context, id, action string,
 		if number != nil && *number > 0 {
 			start = *number
 		}
-		n, err := s.nextFreeChapterNumber(ctx, ch.SeriesID, start)
+		n, err := s.nextFreeChapterNumber(ctx, ch.SeriesID, int(start))
 		if err != nil {
 			return Chapter{}, err
 		}
-		ch.Number = n
+		ch.Number = float64(n)
 		ch.HasConflict = false
 		ch.NumberAmbiguous = false
 	case "confirm":
@@ -82,7 +82,7 @@ func (s *ChapterService) AddPage(ctx context.Context, chapterID, originalName st
 	}
 	pageNumber := maxPage + 1
 
-	key := pageStorageKey(ch.SeriesID, ch.Number, pageNumber, p.Hash, p.Name)
+	key := pageStorageKey(ch.SeriesID, int(ch.Number), pageNumber, p.Hash, p.Name)
 	if err := s.st.Put(ctx, key, bytes.NewReader(p.Data), p.Size); err != nil {
 		return 0, fmt.Errorf("enviar pÃ¡gina: %w", err)
 	}
@@ -118,7 +118,7 @@ func (s *ChapterService) ReplacePage(ctx context.Context, chapterID string, page
 		return err
 	}
 
-	key := pageStorageKey(ch.SeriesID, ch.Number, pageNumber, p.Hash, p.Name)
+	key := pageStorageKey(ch.SeriesID, int(ch.Number), pageNumber, p.Hash, p.Name)
 	if err := s.st.Put(ctx, key, bytes.NewReader(p.Data), p.Size); err != nil {
 		return fmt.Errorf("enviar pÃ¡gina: %w", err)
 	}
