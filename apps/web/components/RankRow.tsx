@@ -1,6 +1,6 @@
 import Link from "next/link";
 import Image from "next/image";
-import { Eye } from "lucide-react";
+import { Eye, Star } from "lucide-react";
 import type { Series } from "@/lib/data";
 
 const rankColors = ["text-accent", "text-primary", "text-destructive"];
@@ -31,6 +31,12 @@ export function RankRow({ series, rank }: { series: Series; rank: number }) {
         <Eye className="w-3.5 h-3.5" />
         {series.views}
       </div>
+      {series.rating != null && series.rating > 0 && (
+        <div className="flex items-center gap-1 text-xs text-muted-foreground">
+          <Star className="w-3.5 h-3.5 text-amber-400 fill-amber-400" />
+          <span className="font-bold text-foreground">{series.rating.toFixed(1)}</span>
+        </div>
+      )}
     </Link>
   );
 }
