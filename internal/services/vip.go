@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"errors"
@@ -45,11 +46,19 @@ type VipStatus struct {
 }
 
 type VipService struct {
-	db *sql.DB
+	db               *sql.DB
+	trialDays        int
+	earlyAccessHours int
+	maxDevices       int
 }
 
-func NewVipService(db *sql.DB) *VipService {
-	return &VipService{db: db}
+func NewVipService(db *sql.DB, trialDays, earlyAccessHours, maxDevices int) *VipService {
+	return &VipService{
+		db:               db,
+		trialDays:        trialDays,
+		earlyAccessHours: earlyAccessHours,
+		maxDevices:       maxDevices,
+	}
 }
 
 func (s *VipService) CreatePlan(ctx context.Context, in CreatePlanInput) (VipPlan, error) {
@@ -99,7 +108,7 @@ func (s *VipService) GrantVip(ctx context.Context, in GrantVipInput) error {
 	}
 	// verificar se o plano existe e buscar duracao em dias
 	var days int
-	err := s.db.QueryRowContext(ctx, "SELECT duration FROM vip_plans WHERE id=$1", in.PlanID).Scan(&days)
+	err := s.db.QueryRowContext(ctx, "SELECT duration_days FROM vip_plans WHERE id=$1", in.PlanID).Scan(&days)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return errors.New("plano nao encontrado")
@@ -130,13 +139,21 @@ func (s *VipService) RedeemVoucher(ctx context.Context, in RedeemVoucherInput) e
 	if in.UserID == "" {
 		return errors.New("user_id e obrigatorio")
 	}
-	// buscar voucher valido e nao expirado
+	codeHash := hashVoucherCode(in.Code)
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	// buscar voucher valido e nao expirado (bloqueia a linha ate o commit)
 	var planID string
 	var maxUses, usedCount int
 	var expiresAt sql.NullTime
-	err := s.db.QueryRowContext(ctx,
-		"SELECT plan_id, max_uses, used_count, expires_at FROM vip_vouchers WHERE code_hash=$1",
-		in.Code,
+	err = tx.QueryRowContext(ctx,
+		"SELECT plan_id, max_uses, used_count, expires_at FROM vip_vouchers WHERE code_hash=$1 FOR UPDATE",
+		codeHash,
 	).Scan(&planID, &maxUses, &usedCount, &expiresAt)
 	if err != nil {
 		if err == sql.ErrNoRows {
@@ -152,7 +169,7 @@ func (s *VipService) RedeemVoucher(ctx context.Context, in RedeemVoucherInput) e
 	}
 	// verificar se o usuario existe
 	var exists bool
-	err = s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE id=$1)", in.UserID).Scan(&exists)
+	err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE id=$1)", in.UserID).Scan(&exists)
 	if err != nil {
 		return err
 	}
@@ -161,12 +178,12 @@ func (s *VipService) RedeemVoucher(ctx context.Context, in RedeemVoucherInput) e
 	}
 	// buscar duracao do plano
 	var days int
-	err = s.db.QueryRowContext(ctx, "SELECT duration FROM vip_plans WHERE id=$1", planID).Scan(&days)
+	err = tx.QueryRowContext(ctx, "SELECT duration_days FROM vip_plans WHERE id=$1", planID).Scan(&days)
 	if err != nil {
 		return err
 	}
 	// conceder VIP
-	_, err = s.db.ExecContext(ctx,
+	_, err = tx.ExecContext(ctx,
 		"INSERT INTO vip_memberships (user_id, plan_id, starts_at, expires_at, source) VALUES ($1, $2, now(), now() + $3 * interval '1 day', 'voucher')",
 		in.UserID, planID, days,
 	)
@@ -174,8 +191,11 @@ func (s *VipService) RedeemVoucher(ctx context.Context, in RedeemVoucherInput) e
 		return err
 	}
 	// incrementar contador de usos
-	_, err = s.db.ExecContext(ctx, "UPDATE vip_vouchers SET used_count = used_count + 1 WHERE code_hash=$1", in.Code)
-	return err
+	_, err = tx.ExecContext(ctx, "UPDATE vip_vouchers SET used_count = used_count + 1 WHERE code_hash=$1", codeHash)
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *VipService) GetVipStatus(ctx context.Context, userID string) (VipStatus, error) {
@@ -224,14 +244,20 @@ func generateVoucherCode() (string, error) {
 	return hex.EncodeToString(buf), nil
 }
 
+func hashVoucherCode(code string) string {
+	sum := sha256.Sum256([]byte(code))
+	return hex.EncodeToString(sum[:])
+}
+
 func (s *VipService) CreateVoucher(ctx context.Context, planID string, maxUses int, expiresAt *time.Time) (string, error) {
 	code, err := generateVoucherCode()
 	if err != nil {
 		return "", err
 	}
+	codeHash := hashVoucherCode(code)
 	// verificar se o plano existe
 	var days int
-	err = s.db.QueryRowContext(ctx, "SELECT duration FROM vip_plans WHERE id=$1", planID).Scan(&days)
+	err = s.db.QueryRowContext(ctx, "SELECT duration_days FROM vip_plans WHERE id=$1", planID).Scan(&days)
 	if err != nil {
 		return "", err
 	}
@@ -242,7 +268,7 @@ func (s *VipService) CreateVoucher(ctx context.Context, planID string, maxUses i
 	}
 	_, err = s.db.ExecContext(ctx,
 		"INSERT INTO vip_vouchers (code_hash, plan_id, max_uses, expires_at) VALUES ($1, $2, $3, $4)",
-		code, planID, maxUses, expArg,
+		codeHash, planID, maxUses, expArg,
 	)
 	if err != nil {
 		return "", err
@@ -250,14 +276,206 @@ func (s *VipService) CreateVoucher(ctx context.Context, planID string, maxUses i
 	return code, nil
 }
 
-var _ = fmt.Sprintf
+// ListVouchers lista todos os vouchers com informações do plano associado.
+func (s *VipService) ListVouchers(ctx context.Context) ([]VipVoucher, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT vv.code_hash, vv.plan_id, vp.name, vv.max_uses, vv.used_count, vv.expires_at, vv.created_at
+		 FROM vip_vouchers vv
+		 JOIN vip_plans vp ON vp.id = vv.plan_id
+		 ORDER BY vv.created_at DESC`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []VipVoucher
+	for rows.Next() {
+		var v VipVoucher
+		var codeHash string
+		var expiresAt sql.NullTime
+		if err := rows.Scan(&codeHash, &v.PlanID, &v.PlanName, &v.MaxUses, &v.UsedCount, &expiresAt, &v.CreatedAt); err != nil {
+			return nil, err
+		}
+		v.ID = codeHash
+		v.CodePrefix = codeHash[:8]
+		if expiresAt.Valid {
+			formatted := expiresAt.Time.Format(time.RFC3339)
+			v.ExpiresAt = &formatted
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+// VipCoupon representa um cupom VIP com metadados de desconto.
+type VipCoupon struct {
+	ID              string  `json:"id"`
+	Code            string  `json:"code"`
+	PlanID          string  `json:"plan_id"`
+	PlanName        string  `json:"plan_name"`
+	DiscountPercent int     `json:"discount_percent"`
+	MaxUses         int     `json:"max_uses"`
+	UsedCount       int     `json:"used_count"`
+	ExpiresAt       *string `json:"expires_at,omitempty"`
+	CreatedAt       string  `json:"created_at"`
+}
+
+type RedeemCouponInput struct {
+	Code   string `json:"code"`
+	UserID string `json:"user_id"`
+}
+
+// CreateCoupon cria um cupom VIP vinculado a um plano.
+func (s *VipService) CreateCoupon(ctx context.Context, planID string, discountPercent, maxUses int, expiresAt *time.Time) (string, error) {
+	if planID == "" {
+		return "", errors.New("plan_id e obrigatorio")
+	}
+	if discountPercent < 0 || discountPercent > 100 {
+		return "", errors.New("desconto deve estar entre 0 e 100")
+	}
+	if maxUses <= 0 {
+		maxUses = 1
+	}
+	// verificar se o plano existe
+	var exists bool
+	err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM vip_plans WHERE id=$1)", planID).Scan(&exists)
+	if err != nil {
+		return "", err
+	}
+	if !exists {
+		return "", errors.New("plano nao encontrado")
+	}
+	code, err := generateVoucherCode()
+	if err != nil {
+		return "", err
+	}
+	var expArg any
+	if expiresAt != nil {
+		expArg = *expiresAt
+	}
+	_, err = s.db.ExecContext(ctx,
+		"INSERT INTO vip_coupons (code, plan_id, discount_percent, max_uses, expires_at) VALUES ($1, $2, $3, $4, $5)",
+		code, planID, discountPercent, maxUses, expArg,
+	)
+	if err != nil {
+		return "", err
+	}
+	return code, nil
+}
+
+// ListCoupons lista todos os cupons com informações do plano associado.
+func (s *VipService) ListCoupons(ctx context.Context) ([]VipCoupon, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT vc.code, vc.plan_id, vp.name, vc.discount_percent, vc.max_uses, vc.used_count, vc.expires_at, vc.created_at
+		 FROM vip_coupons vc
+		 JOIN vip_plans vp ON vp.id = vc.plan_id
+		 ORDER BY vc.created_at DESC`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []VipCoupon
+	for rows.Next() {
+		var c VipCoupon
+		var expiresAt sql.NullTime
+		if err := rows.Scan(&c.Code, &c.PlanID, &c.PlanName, &c.DiscountPercent, &c.MaxUses, &c.UsedCount, &expiresAt, &c.CreatedAt); err != nil {
+			return nil, err
+		}
+		c.ID = c.Code
+		if expiresAt.Valid {
+			formatted := expiresAt.Time.Format(time.RFC3339)
+			c.ExpiresAt = &formatted
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// RedeemCoupon resgata um cupom concedendo VIP ao usuario (como voucher), respeitando limites de uso.
+func (s *VipService) RedeemCoupon(ctx context.Context, in RedeemCouponInput) error {
+	if in.Code == "" {
+		return errors.New("codigo e obrigatorio")
+	}
+	if in.UserID == "" {
+		return errors.New("user_id e obrigatorio")
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	// buscar cupom valido e nao expirado (bloqueia a linha ate o commit)
+	var planID string
+	var maxUses, usedCount int
+	var expiresAt sql.NullTime
+	err = tx.QueryRowContext(ctx,
+		"SELECT plan_id, max_uses, used_count, expires_at FROM vip_coupons WHERE code=$1 FOR UPDATE",
+		in.Code,
+	).Scan(&planID, &maxUses, &usedCount, &expiresAt)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return errors.New("cupom nao encontrado")
+		}
+		return err
+	}
+	if usedCount >= maxUses {
+		return errors.New("cupom esgotado")
+	}
+	if expiresAt.Valid && expiresAt.Time.Before(time.Now()) {
+		return errors.New("cupom expirado")
+	}
+	// verificar se o usuario existe
+	var exists bool
+	err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE id=$1)", in.UserID).Scan(&exists)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return errors.New("usuario nao encontrado")
+	}
+	// buscar duracao do plano
+	var days int
+	err = tx.QueryRowContext(ctx, "SELECT duration_days FROM vip_plans WHERE id=$1", planID).Scan(&days)
+	if err != nil {
+		return err
+	}
+	// conceder VIP (fonte voucher, pois o cupom reaproveita o fluxo de resgate)
+	_, err = tx.ExecContext(ctx,
+		"INSERT INTO vip_memberships (user_id, plan_id, starts_at, expires_at, source) VALUES ($1, $2, now(), now() + $3 * interval '1 day', 'voucher')",
+		in.UserID, planID, days,
+	)
+	if err != nil {
+		return err
+	}
+	// incrementar contador de usos
+	_, err = tx.ExecContext(ctx, "UPDATE vip_coupons SET used_count = used_count + 1 WHERE code=$1", in.Code)
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
+}
 
 // VipPlanUpdate representa mudancas permitidas em um plano VIP.
+type VipVoucher struct {
+	ID         string  `json:"id"`
+	CodePrefix string  `json:"code_prefix"`
+	PlanID     string  `json:"plan_id"`
+	PlanName   string  `json:"plan_name"`
+	MaxUses    int     `json:"max_uses"`
+	UsedCount  int     `json:"used_count"`
+	ExpiresAt  *string `json:"expires_at,omitempty"`
+	CreatedAt  string  `json:"created_at"`
+}
+
 type VipPlanUpdate struct {
-	Name        *string `json:"name,omitempty"`
-	Duration    *int    `json:"duration,omitempty"`
-	Perks       *string `json:"perks,omitempty"`
-	IsActive    *bool   `json:"is_active,omitempty"`
+	Name     *string `json:"name,omitempty"`
+	Duration *int    `json:"duration,omitempty"`
+	Perks    *string `json:"perks,omitempty"`
 }
 
 // UpdatePlan permite editar um plano VIP existente.
@@ -280,7 +498,7 @@ func (s *VipService) UpdatePlan(ctx context.Context, planID string, in VipPlanUp
 		argIdx++
 	}
 	if in.Duration != nil {
-		sets = append(sets, "duration=$"+strconv.Itoa(argIdx))
+		sets = append(sets, "duration_days=$"+strconv.Itoa(argIdx))
 		args = append(args, *in.Duration)
 		argIdx++
 	}
@@ -292,7 +510,6 @@ func (s *VipService) UpdatePlan(ctx context.Context, planID string, in VipPlanUp
 	if len(sets) == 0 {
 		return errors.New("nenhum campo para atualizar")
 	}
-	sets = append(sets, "created_at=now()")
 	args = append(args, planID)
 
 	query := "UPDATE vip_plans SET " + sets[0]
@@ -316,5 +533,55 @@ func (s *VipService) DeletePlan(ctx context.Context, planID string) error {
 		return errors.New("plano nao encontrado")
 	}
 	_, err = s.db.ExecContext(ctx, "DELETE FROM vip_plans WHERE id=$1", planID)
+	return err
+}
+
+type VipMembership struct {
+	ID        string `json:"id"`
+	UserID    string `json:"user_id"`
+	UserName  string `json:"user_name"`
+	UserEmail string `json:"user_email"`
+	PlanID    string `json:"plan_id"`
+	PlanName  string `json:"plan_name"`
+	StartsAt  string `json:"starts_at"`
+	ExpiresAt string `json:"expires_at"`
+	Source    string `json:"source"`
+	CreatedAt string `json:"created_at"`
+}
+
+func (s *VipService) ListMemberships(ctx context.Context) ([]VipMembership, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT vm.id, vm.user_id, u.name, u.email, vm.plan_id, vp.name, vm.starts_at, vm.expires_at, vm.source, vm.created_at
+		 FROM vip_memberships vm
+		 JOIN users u ON u.id = vm.user_id
+		 JOIN vip_plans vp ON vp.id = vm.plan_id
+		 ORDER BY vm.created_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []VipMembership
+	for rows.Next() {
+		var m VipMembership
+		if err := rows.Scan(&m.ID, &m.UserID, &m.UserName, &m.UserEmail, &m.PlanID, &m.PlanName, &m.StartsAt, &m.ExpiresAt, &m.Source, &m.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+func (s *VipService) RevokeMembership(ctx context.Context, membershipID string) error {
+	_, err := s.db.ExecContext(ctx, "DELETE FROM vip_memberships WHERE id=$1", membershipID)
+	return err
+}
+
+func (s *VipService) ExtendMembership(ctx context.Context, membershipID string, extraDays int) error {
+	if extraDays <= 0 {
+		return errors.New("dias adicionais deve ser maior que zero")
+	}
+	_, err := s.db.ExecContext(ctx,
+		"UPDATE vip_memberships SET expires_at = expires_at + $1 * interval '1 day' WHERE id=$2",
+		extraDays, membershipID)
 	return err
 }

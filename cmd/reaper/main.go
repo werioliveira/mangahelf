@@ -16,9 +16,9 @@ import (
 	"github.com/mangashelf/mangashelf/internal/adapters/storage/s3"
 	"github.com/mangashelf/mangashelf/internal/config"
 	"github.com/mangashelf/mangashelf/internal/observability"
+	"github.com/mangashelf/mangashelf/internal/ports"
 	"github.com/mangashelf/mangashelf/internal/reaper"
 	"github.com/mangashelf/mangashelf/internal/services"
-	"github.com/mangashelf/mangashelf/internal/ports"
 )
 
 func main() {
@@ -54,12 +54,12 @@ func main() {
 	switch cfg.StorageDriver {
 	case "s3":
 		s, err := s3.New(s3.S3Config{
-			Endpoint:        cfg.S3Endpoint,
-			Region:          cfg.S3Region,
-			Bucket:          cfg.S3Bucket,
-			AccessKey:       cfg.S3AccessKey,
-			SecretKey:       cfg.S3SecretKey,
-			ForcePathStyle:  cfg.S3ForcePathStyle,
+			Endpoint:       cfg.S3Endpoint,
+			Region:         cfg.S3Region,
+			Bucket:         cfg.S3Bucket,
+			AccessKey:      cfg.S3AccessKey,
+			SecretKey:      cfg.S3SecretKey,
+			ForcePathStyle: cfg.S3ForcePathStyle,
 		})
 		if err != nil {
 			slog.Error("falha ao inicializar storage s3", "err", err)
@@ -81,9 +81,9 @@ func main() {
 	orphanPrefix := getenv("REAPER_ORPHAN_PREFIX", "staging/")
 
 	r := reaper.New(reaper.NewSQLQueryer(db), st, slog.Default(), reaper.Options{
-		StaleBatchHours:  staleHours,
-		AbandonedHours:   abandonedHours,
-		OrphanPrefix:     orphanPrefix,
+		StaleBatchHours: staleHours,
+		AbandonedHours:  abandonedHours,
+		OrphanPrefix:    orphanPrefix,
 	})
 
 	// Servidor de métricas Prometheus (reaper é processo separado).
@@ -103,7 +103,8 @@ func main() {
 	}()
 
 	// Scheduler de capítulos agendados: publica automaticamente os que chegaram ao horário.
-	chapterSvc := services.NewChapterService(db, nil, st)
+	chapterSvc := services.NewChapterService(db, nil, st, "public", 0)
+	followSvc := services.NewFollowService(db)
 	schedInterval := mustDuration(os.Getenv("SCHEDULER_INTERVAL"), 1*time.Minute)
 	go func() {
 		slog.Info("scheduler de capítulos agendados iniciado", "interval", schedInterval)
@@ -121,6 +122,17 @@ func main() {
 				}
 				if len(published) > 0 {
 					slog.Info("scheduler: capítulos publicados", "count", len(published))
+					// Notify followers for each series that had chapters published
+					seriesNotified := make(map[string]bool)
+					now := time.Now()
+					for _, ch := range published {
+						if ch.SeriesID != "" && !seriesNotified[ch.SeriesID] {
+							if err := followSvc.NotifyFollowersOfSeries(ctx, ch.SeriesID, now); err != nil {
+								slog.Warn("scheduler: failed to notify followers", "series_id", ch.SeriesID, "err", err)
+							}
+							seriesNotified[ch.SeriesID] = true
+						}
+					}
 				}
 			}
 		}

@@ -1,33 +1,13 @@
 "use client";
 
 import useSWR from "swr";
+import { useState } from "react";
 import { ensureCsrfToken } from "../app/(admin)/admin/_components/ui";
+import { coverUrl, API_URL, IMGPROXY_URL } from "./api-types";
+import type { Chapter, Page, Series, RatingResponse, FollowItem, NotificationItem, ContentTag, RecommendedSeries, RecommendationsResponse, FiltersResponse } from "./api-types";
 
-export const API_URL = process.env.NEXT_PUBLIC_API_URL || "/api";
-export const IMGPROXY_URL = process.env.NEXT_PUBLIC_IMGPROXY_URL || "http://localhost:8081";
-
-export function coverUrl(storageKey: string | null | undefined): string | null {
-  if (!storageKey) return null;
-  return `${IMGPROXY_URL}/insecure/plain/s3://mangashelf/${storageKey}`;
-}
-
-export type Chapter = {
-  id: string;
-  series_id: string;
-  number: number;
-  title: string;
-  state: string;
-  access: string;
-  created_at: string;
-};
-
-export type Page = {
-  number: number;
-  url: string;
-  width: number;
-  height: number;
-  storage_key: string;
-};
+export { coverUrl, API_URL, IMGPROXY_URL };
+export type { Chapter, Page, Series, RatingResponse, FollowItem, NotificationItem, RecommendedSeries, RecommendationsResponse };
 
 // ---------------------------------------------------------------------------
 // Revisão de capítulos (Etapa 7) — contrato /admin/series/{id}/chapters
@@ -81,6 +61,11 @@ export type SearchSeriesResult = {
   group_id: string | null;
   rank: number;
   chapters: number;
+  type: string;
+  status: string;
+  rating: number;
+  cover_url: string;
+  tags?: ContentTag[];
 };
 
 export type SearchSeriesResponse = {
@@ -88,6 +73,7 @@ export type SearchSeriesResponse = {
   limit: number;
   offset: number;
   total: number;
+  next_cursor: string;
   results: SearchSeriesResult[];
 };
 
@@ -102,35 +88,6 @@ export type Setting = {
 export type SettingsResponse = {
   settings: Setting[];
   total: number;
-};
-
-export type Series = {
-  id: string;
-  title: string;
-  slug: string;
-  synopsis: string;
-  type: string;
-  status: string;
-  demography: string;
-  original_language: string;
-  release_year: number | null;
-  access: string;
-  publication_status: string;
-  published_at: string | null;
-  public_at: string | null;
-  cover_storage_key: string | null;
-  group_id: string | null;
-  chapter_count?: number;
-  rating_avg?: number;
-  rating_count?: number;
-  created_at: string;
-  updated_at: string;
-};
-
-export type RatingResponse = {
-  rating_avg: number;
-  rating_count: number;
-  user_rating?: number;
 };
 
 export type ThemeSettings = {
@@ -180,15 +137,70 @@ async function fetchJson<T>(path: string): Promise<T> {
 }
 
 // ---------------------------------------------------------------------------
+// Ranking de views (client) — GET /ranking?period=&limit=
+// ---------------------------------------------------------------------------
+
+export type RankingSeries = Series & {
+  views: number;
+  rank: number;
+};
+
+export type RankingResponse = {
+  period: string;
+  total: number;
+  results: RankingSeries[];
+};
+
+export async function fetchRanking(period = "weekly", limit = 50): Promise<RankingResponse> {
+  const params = new URLSearchParams({ period, limit: String(limit) });
+  return fetchJson<RankingResponse>(`/ranking?${params}`);
+}
+
+// ---------------------------------------------------------------------------
 // SWR hooks (Client Components) — deduplicação automática
 // ---------------------------------------------------------------------------
 
-export function useSearchSeries(query: string, limit = 20, publicOnly = false) {
+export function useSearchSeries(
+  query: string,
+  limit = 20,
+  publicOnly = false,
+  genre = "",
+  type = "",
+  status = "",
+  access = "",
+  sort = "",
+  cursor = "",
+  tag = "",
+  contentGenre = "",
+  genreSlugs = "",
+  includeAdult = false
+) {
+  const params = new URLSearchParams();
+  if (query) params.set("q", query);
+  if (limit) params.set("limit", String(limit));
+  if (publicOnly) params.set("public_only", "true");
+  if (genre) params.set("genre", genre);
+  if (contentGenre) params.set("content_genre", contentGenre);
+  if (genreSlugs) params.set("genre_slugs", genreSlugs);
+  if (type) params.set("type", type);
+  if (status) params.set("status", status);
+  if (access) params.set("access", access);
+  if (sort) params.set("sort", sort);
+  if (cursor) params.set("cursor", cursor);
+  if (tag) params.set("tag", tag);
+  if (includeAdult) params.set("include_adult", "true");
+
+  // Sempre buscar (mesmo sem query/filtros) para mostrar todos os mangás na biblioteca
+  const key = `/search?${params}`;
+
   return useSWR<SearchSeriesResponse | null>(
-    query ? `/search?q=${encodeURIComponent(query)}&limit=${limit}&public_only=${publicOnly}` : null,
+    key,
     async (url: string) => {
       const res = await fetchAuth(url);
-      if (!res.ok) return { query, limit, offset: 0, total: 0, results: [] };
+      if (!res.ok) {
+        const text = await res.text();
+        throw new Error(`Falha na busca: ${res.status} ${text}`);
+      }
       return res.json();
     },
     { revalidateOnFocus: false, dedupingInterval: 60_000 },
@@ -200,6 +212,18 @@ export function useSettings(group?: string) {
     group ? `/admin/settings?group=${encodeURIComponent(group)}` : "/admin/settings",
     async (url: string) => {
       const res = await fetchAuth(url);
+      if (!res.ok) return { settings: [], total: 0 };
+      return res.json();
+    },
+    { revalidateOnFocus: false, dedupingInterval: 60_000 },
+  );
+}
+
+export function usePublicSettings() {
+  return useSWR<SettingsResponse | null>(
+    "/api/public/settings",
+    async (url: string) => {
+      const res = await fetch(url, { credentials: "include" });
       if (!res.ok) return { settings: [], total: 0 };
       return res.json();
     },
@@ -328,6 +352,43 @@ export async function removeFavorite(seriesId: string): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
+// Series Seguidas (usuario logado)
+// ---------------------------------------------------------------------------
+
+export function useFollows() {
+  return useSWR<FollowItem[] | null>(
+    "/me/follows",
+    async (url: string) => {
+      const res = await fetchAuth(url);
+      if (!res.ok) return [];
+      const data = await res.json();
+      return data.items ?? data ?? [];
+    },
+    { revalidateOnFocus: false, dedupingInterval: 60_000 },
+  );
+}
+
+export async function followSeries(seriesId: string): Promise<void> {
+  const res = await fetchAuth(`/me/follows/${encodeURIComponent(seriesId)}`, {
+    method: "POST",
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`Falha ao seguir: ${res.status} ${text}`);
+  }
+}
+
+export async function unfollowSeries(seriesId: string): Promise<void> {
+  const res = await fetchAuth(`/me/follows/${encodeURIComponent(seriesId)}`, {
+    method: "DELETE",
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`Falha ao deixar de seguir: ${res.status} ${text}`);
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Historico de leitura (usuario logado)
 // ---------------------------------------------------------------------------
 
@@ -415,6 +476,47 @@ export async function clearReadingHistory(): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
+// Estatisticas de leitura (usuario logado)
+// ---------------------------------------------------------------------------
+
+export type ReadingStatsFavoriteSeries = {
+  id: string;
+  title: string;
+  slug: string;
+  coverStorageKey: string | null;
+  coverUrl: string;
+  rating: number;
+  ratingAvg: number;
+};
+
+export type ReadingStats = {
+  chaptersRead: number;
+  seriesCompleted: number;
+  seriesStarted: number;
+  minutesRead: number;
+  favoriteSeries: ReadingStatsFavoriteSeries | null;
+};
+
+export function useReadingStats() {
+  return useSWR<ReadingStats | null>(
+    "/me/reading-stats",
+    async (url: string) => {
+      const res = await fetchAuth(url);
+      if (!res.ok) return null;
+      return res.json();
+    },
+    { revalidateOnFocus: false, dedupingInterval: 60_000 },
+  );
+}
+
+export async function fetchReadingStats(): Promise<ReadingStats | null> {
+  const res = await fetchAuth("/me/reading-stats");
+  if (!res.ok) return null;
+  return res.json();
+}
+
+
+// ---------------------------------------------------------------------------
 // Avaliacoes (estrelas)
 // ---------------------------------------------------------------------------
 
@@ -486,6 +588,211 @@ export async function toggleCommentLike(id: string): Promise<number> {
 export async function deleteChapterComment(id: string): Promise<void> {
   const res = await fetchAuth(`/comments/${encodeURIComponent(id)}`, { method: "DELETE" });
   if (!res.ok) throw new Error(`Falha ao remover comentario: ${res.status}`);
+}
+
+// ---------------------------------------------------------------------------
+// Notificações (usuario logado)
+// ---------------------------------------------------------------------------
+
+export function useNotifications() {
+  return useSWR<NotificationItem[] | null>(
+    "/me/notifications",
+    async (url: string) => {
+      const res = await fetchAuth(url);
+      if (!res.ok) return [];
+      return res.json();
+    },
+    { revalidateOnFocus: false, dedupingInterval: 60_000 },
+  );
+}
+
+export async function fetchNotifications(): Promise<NotificationItem[]> {
+  const res = await fetchAuth("/me/notifications");
+  if (!res.ok) return [];
+  return res.json();
+}
+
+// ---------------------------------------------------------------------------
+// Recomendações (usuario logado e público)
+// ---------------------------------------------------------------------------
+
+export function useRecommendationsForUser(limit = 20, cursor = "") {
+  const key = `/me/recommendations?limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
+  return useSWR<RecommendationsResponse | null>(
+    key,
+    async (url: string) => {
+      const res = await fetchAuth(url);
+      if (!res.ok) return { items: [], nextCursor: "" };
+      return res.json();
+    },
+    { revalidateOnFocus: false, dedupingInterval: 60_000 },
+  );
+}
+
+export async function fetchRecommendationsForUser(limit = 20, cursor = ""): Promise<RecommendationsResponse> {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (cursor) params.set("cursor", cursor);
+  const res = await fetchAuth(`/me/recommendations?${params}`);
+  if (!res.ok) return { items: [], nextCursor: "" };
+  return res.json();
+}
+
+export function useSimilarSeries(seriesId: string | null, limit = 20, cursor = "") {
+  const key = seriesId ? `/recommendations?series_id=${encodeURIComponent(seriesId)}&limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}` : null;
+  return useSWR<RecommendationsResponse | null>(
+    key,
+    async (url: string) => {
+      const res = await fetchAuth(url);
+      if (!res.ok) return { items: [], nextCursor: "" };
+      return res.json();
+    },
+    { revalidateOnFocus: false, dedupingInterval: 60_000 },
+  );
+}
+
+export async function fetchSimilarSeries(seriesId: string, limit = 20, cursor = ""): Promise<RecommendationsResponse> {
+  const params = new URLSearchParams({ series_id: seriesId, limit: String(limit) });
+  if (cursor) params.set("cursor", cursor);
+  const res = await fetchAuth(`/recommendations?${params}`);
+  if (!res.ok) return { items: [], nextCursor: "" };
+  return res.json();
+}
+
+// ---------------------------------------------------------------------------
+// Auditoria (audit log)
+// ---------------------------------------------------------------------------
+
+export type AuditEntry = {
+  id: string;
+  actor_id: string | null;
+  action: string;
+  target_type: string | null;
+  target_id: string | null;
+  created_at: string;
+};
+
+// ---------------------------------------------------------------------------
+// Denúncias / Moderação (reports)
+// ---------------------------------------------------------------------------
+
+export type ReportTargetType = "series" | "chapter" | "comment";
+export type ReportStatus = "pending" | "resolved" | "dismissed";
+
+export type Report = {
+  id: string;
+  reporter_id: string;
+  target_type: ReportTargetType;
+  target_id: string;
+  reason: string;
+  status: ReportStatus;
+  created_at: string;
+  resolved_at?: string;
+  resolved_by?: string;
+};
+
+export type ReportsResponse = {
+  items: Report[];
+  next_cursor: string;
+  total: number;
+};
+
+export async function createReport(targetType: ReportTargetType, targetId: string, reason: string): Promise<Report> {
+  const res = await fetchAuth("/reports", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ target_type: targetType, target_id: targetId, reason }),
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(text || `Falha ao denunciar: ${res.status}`);
+  }
+  return (await res.json()) as Report;
+}
+
+export function useAdminReports(status: ReportStatus | "" = "", limit = 50) {
+  const key = `/admin/reports?limit=${limit}${status ? `&status=${status}` : ""}`;
+  return useSWR<ReportsResponse | null>(
+    key,
+    async (url: string) => {
+      const res = await fetchAuth(url);
+      if (!res.ok) return { items: [], next_cursor: "", total: 0 };
+      return res.json();
+    },
+    { revalidateOnFocus: false, dedupingInterval: 30_000 },
+  );
+}
+
+export async function fetchAdminReports(status: ReportStatus | "" = "", limit = 50): Promise<ReportsResponse> {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (status) params.set("status", status);
+  const res = await fetchAuth(`/admin/reports?${params}`);
+  if (!res.ok) return { items: [], next_cursor: "", total: 0 };
+  return res.json();
+}
+
+export async function resolveReport(id: string): Promise<void> {
+  const res = await fetchAuth(`/admin/reports/${encodeURIComponent(id)}/resolve`, { method: "POST" });
+  if (!res.ok) throw new Error((await res.text()) || `Falha ao resolver: ${res.status}`);
+}
+
+export async function dismissReport(id: string): Promise<void> {
+  const res = await fetchAuth(`/admin/reports/${encodeURIComponent(id)}/dismiss`, { method: "POST" });
+  if (!res.ok) throw new Error((await res.text()) || `Falha ao dispensar: ${res.status}`);
+}
+
+export function usePendingReportsCount() {
+  return useSWR<{ count: number } | null>(
+    "/admin/reports/pending-count",
+    async (url: string) => {
+      const res = await fetchAuth(url);
+      if (!res.ok) return { count: 0 };
+      return res.json();
+    },
+    { revalidateOnFocus: false, dedupingInterval: 60_000 },
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Filtros dinâmicos (busca de valores do banco)
+// ---------------------------------------------------------------------------
+
+export function useFilters() {
+  return useSWR<FiltersResponse | null>(
+    "/filters",
+    async (url: string) => {
+      const res = await fetch(`${API_URL}${url}`, { credentials: "include" });
+      if (!res.ok) return null;
+      return res.json();
+    },
+    { revalidateOnFocus: false, dedupingInterval: 300_000 },
+  );
+}
+
+export { FiltersResponse };
+export type { FilterOption } from "@/lib/api-types";
+
+// ---------------------------------------------------------------------------
+// Preferência de conteúdo adulto (+18)
+// ---------------------------------------------------------------------------
+
+export function getIncludeAdultCookie(): boolean {
+  if (typeof document === "undefined") return false;
+  const m = document.cookie.match(/(?:^|; )include_adult=([^;]*)/);
+  return m ? m[1] === "true" : false;
+}
+
+export function setIncludeAdultCookie(v: boolean): void {
+  if (typeof document === "undefined") return;
+  document.cookie = `include_adult=${v}; path=/; max-age=31536000; SameSite=Lax`;
+}
+
+export function useIncludeAdult() {
+  const [includeAdult, setIncludeAdult] = useState<boolean>(() => getIncludeAdultCookie());
+  const set = (v: boolean) => {
+    setIncludeAdult(v);
+    setIncludeAdultCookie(v);
+  };
+  return { includeAdult, setIncludeAdult: set };
 }
 
 

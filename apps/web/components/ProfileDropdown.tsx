@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { User, LogOut, Shield } from "lucide-react";
+import { User, LogOut, Shield, Bell } from "lucide-react";
 import { useRouter } from "next/navigation";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "/api";
@@ -63,6 +63,14 @@ export function ProfileDropdown() {
           >
             <User className="w-4 h-4" />
             Meu Perfil
+          </Link>
+          <Link
+            href="/me/notificacoes"
+            onClick={() => setOpen(false)}
+            className="flex items-center gap-2 px-4 py-2.5 text-sm text-foreground hover:bg-secondary"
+          >
+            <Bell className="w-4 h-4" />
+            Notificações
           </Link>
           <button
             onClick={logout}

@@ -14,12 +14,14 @@ import (
 )
 
 type CatalogHandler struct {
-	seriesSvc *services.SeriesService
-	chapterSvc *services.ChapterService
+	seriesSvc      *services.SeriesService
+	chapterSvc     *services.ChapterService
+	contentTagSvc  *services.ContentTagService
+	genreSvc       *services.GenreService
 }
 
-func NewCatalogHandler(seriesSvc *services.SeriesService, chapterSvc *services.ChapterService) *CatalogHandler {
-	return &CatalogHandler{seriesSvc: seriesSvc, chapterSvc: chapterSvc}
+func NewCatalogHandler(seriesSvc *services.SeriesService, chapterSvc *services.ChapterService, contentTagSvc *services.ContentTagService, genreSvc *services.GenreService) *CatalogHandler {
+	return &CatalogHandler{seriesSvc: seriesSvc, chapterSvc: chapterSvc, contentTagSvc: contentTagSvc, genreSvc: genreSvc}
 }
 
 func (h *CatalogHandler) RegisterRoutes(r *authz.Router) {
@@ -36,6 +38,8 @@ func (h *CatalogHandler) RegisterRoutes(r *authz.Router) {
 	r.HandlePolicy(http.MethodPut, "/chapters/{id}", authz.Require(authz.ChapterManage, h.scopeChapter()), h.updateChapter)
 	r.HandlePolicy(http.MethodDelete, "/chapters/{id}", authz.Require(authz.ChapterManage, h.scopeChapter()), h.deleteChapter)
 	r.HandlePolicy(http.MethodGet, "/chapters/lookup", authz.Public(), h.lookupChapter)
+
+	r.HandlePolicy(http.MethodGet, "/filters", authz.Public(), h.ListFilters)
 }
 
 func (h *CatalogHandler) scopeSeries() authz.ScopeFn {
@@ -97,7 +101,13 @@ func (h *CatalogHandler) listSeries(w http.ResponseWriter, r *http.Request) {
 	if offset < 0 {
 		offset = 0
 	}
-	list, total, err := h.seriesSvc.ListFiltered(r.Context(), publicOnly, q, typ, status, access, limit, offset)
+
+	includeAdult := false
+	if c, err := r.Cookie("include_adult"); err == nil && c.Value == "true" {
+		includeAdult = true
+	}
+
+	list, total, err := h.seriesSvc.ListFiltered(r.Context(), publicOnly, q, typ, status, access, limit, offset, includeAdult)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -259,6 +269,78 @@ func (h *CatalogHandler) lookupChapter(w http.ResponseWriter, r *http.Request) {
 		"access":     ch.Access,
 		"public_at":  ch.PublicAt,
 	})
+}
+
+// filterOption representa uma opção de filtro (valor + rótulo).
+type filterOption struct {
+	Value string `json:"value"`
+	Label string `json:"label"`
+}
+
+// filtersResponse é o payload de GET /filters.
+type filtersResponse struct {
+	Types       []filterOption `json:"types"`
+	Statuses    []filterOption `json:"statuses"`
+	Accesses    []filterOption `json:"accesses"`
+	Genres      []filterOption `json:"genres"`
+	SortOptions []filterOption `json:"sortOptions"`
+}
+
+// ListFilters retorna os valores disponíveis para os filtros de busca,
+// populados a partir do banco de dados quando possível.
+func (h *CatalogHandler) ListFilters(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+
+	types, err := h.seriesSvc.ListDistinctTypes(ctx)
+	if err != nil {
+		types = []string{"Manga", "Manhwa", "Manhua"}
+	}
+	statuses, err := h.seriesSvc.ListDistinctStatuses(ctx)
+	if err != nil {
+		statuses = []string{"ongoing", "completed", "hiatus", "cancelled"}
+	}
+	accesses, err := h.seriesSvc.ListDistinctAccesses(ctx)
+	if err != nil {
+		accesses = []string{"public", "vip_only", "early_access"}
+	}
+
+	genres := []filterOption{}
+	if h.genreSvc != nil {
+		// buscar todos os gêneros (sem paginação, usar limite alto)
+		genreItems, _, _, err := h.genreSvc.ListGenres(ctx, "", 500)
+		if err == nil {
+			for _, g := range genreItems {
+				genres = append(genres, filterOption{Value: g.Slug, Label: g.Label})
+			}
+		}
+	}
+	// fallback para gêneros estáticos se nenhum cadastrado
+	if len(genres) == 0 {
+		for _, g := range []string{"Ação", "Aventura", "Comédia", "Drama", "Fantasia", "Ficção Científica", "Romance", "Terror", "Mistério", "Slice of Life", "Esportes", "Artes Marciais", "Cultivo", "Isekai", "Sobrenatural", "Histórico", "Escolar", "Psicológico", "Seinen", "Shounen", "Shoujo", "Josei", "Ecchi", "Harem", "Mecha", "Militar", "Música", "Vida Cotidiana"} {
+			genres = append(genres, filterOption{Value: g, Label: g})
+		}
+	}
+
+	writeJSON(w, http.StatusOK, filtersResponse{
+		Types:       toOptions(types),
+		Statuses:    toOptions(statuses),
+		Accesses:    toOptions(accesses),
+		Genres:      genres,
+		SortOptions: []filterOption{
+			{Value: "relevance", Label: "Relevância"},
+			{Value: "views", Label: "Mais visualizados"},
+			{Value: "rating", Label: "Melhor avaliado"},
+			{Value: "updated", Label: "Atualizado recentemente"},
+		},
+	})
+}
+
+func toOptions(values []string) []filterOption {
+	out := make([]filterOption, 0, len(values))
+	for _, v := range values {
+		out = append(out, filterOption{Value: v, Label: v})
+	}
+	return out
 }
 
 

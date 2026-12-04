@@ -36,7 +36,7 @@ export default function FavoritesClient() {
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
             {Array.from({ length: 12 }).map((_, i) => (
               <div key={i} className="group relative">
-                <div className="relative aspect-[3/4] rounded-xl overflow-hidden ring-1 ring-white/5 bg-secondary animate-pulse" />
+                <div className="relative aspect-cover rounded-xl overflow-hidden ring-1 ring-white/5 bg-secondary animate-pulse" />
               </div>
             ))}
           </div>
@@ -63,7 +63,7 @@ export default function FavoritesClient() {
               return (
                 <div key={s.id} className="group relative">
                   <Link href={`/manga/${s.slug}`}>
-                    <div className="relative aspect-[3/4] rounded-xl overflow-hidden ring-1 ring-white/5 group-hover:ring-primary/30 transition-all bg-card">
+                    <div className="relative aspect-cover rounded-xl overflow-hidden ring-1 ring-white/5 group-hover:ring-primary/30 transition-all bg-card">
                       {cover ? (
                         <Image
                           src={cover}

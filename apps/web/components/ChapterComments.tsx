@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { MessageCircle, Send, Bold, Italic, EyeOff, Image as ImageIcon, Star, Reply, Pencil, Trash2, Pin } from "lucide-react";
 import { fetchChapterComments, postChapterComment, editChapterComment, deleteChapterComment, toggleCommentLike, type ChapterComment } from "@/lib/api";
+import { ReportButton } from "./ReportButton";
 
 export default function ChapterComments({ chapterId }: { chapterId: string }) {
   const [items, setItems] = useState<ChapterComment[]>([]);
@@ -19,8 +20,8 @@ export default function ChapterComments({ chapterId }: { chapterId: string }) {
   const wrap = (tag: string) => {
     const el = document.getElementById("comment-input") as HTMLInputElement;
     if (!el) return;
-    const start = el.selectionStart;
-    const end = el.selectionEnd;
+    const start = el.selectionStart ?? 0;
+    const end = el.selectionEnd ?? 0;
     const text = body.slice(start, end) || "texto";
     setBody(body.slice(0, start) + `[${tag}]${text}[/${tag}]` + body.slice(end));
   };
@@ -168,6 +169,7 @@ export default function ChapterComments({ chapterId }: { chapterId: string }) {
                     <button onClick={() => like(c.id)} className="inline-flex items-center gap-1 text-muted-foreground hover:text-primary"><Star className="w-3.5 h-3.5" /> {c.like_count}</button>
                     <button onClick={() => { setReplyTo(c.id); setReplyBody(""); }} className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground"><Reply className="w-3.5 h-3.5" /> Responder</button>
                     <button onClick={() => { setEditId(c.id); setEditBody(c.body); }} className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground ml-auto"><Pencil className="w-3.5 h-3.5" /></button>
+                    <ReportButton targetType="comment" targetId={c.id} compact label="Denunciar comentário" className="!h-7 !w-7" />
                     <button onClick={() => remove(c.id)} className="inline-flex items-center gap-1 text-muted-foreground hover:text-red-400"><Trash2 className="w-3.5 h-3.5" /></button>
                   </div>
                   {replyTo === c.id && (

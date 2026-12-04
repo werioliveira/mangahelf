@@ -30,6 +30,7 @@ type Chapter struct {
 	NumberAmbiguous bool       `json:"number_ambiguous"`
 	CreatedAt       string     `json:"created_at"`
 	UpdatedAt       string     `json:"updated_at"`
+	IsNew           bool       `json:"is_new"`
 }
 
 type CreateChapterInput struct {
@@ -50,14 +51,19 @@ type UpdateChapterInput struct {
 }
 
 type ChapterService struct {
-	db    *sql.DB
-	cache ports.Cache
-	st    ports.MultipartStorage
+	db                   *sql.DB
+	cache                ports.Cache
+	st                   ports.MultipartStorage
+	defaultAccess        string
+	maxChaptersPerSeries int
 }
 
-func NewChapterService(db *sql.DB, cache ports.Cache, st ports.MultipartStorage) *ChapterService {
-	return &ChapterService{db: db, cache: cache, st: st}
+func NewChapterService(db *sql.DB, cache ports.Cache, st ports.MultipartStorage, defaultAccess string, maxChaptersPerSeries int) *ChapterService {
+	return &ChapterService{db: db, cache: cache, st: st, defaultAccess: defaultAccess, maxChaptersPerSeries: maxChaptersPerSeries}
 }
+
+// DB expõe a conexão para handlers que precisam consultar contagens/limites.
+func (s *ChapterService) DB() *sql.DB { return s.db }
 
 func parseTimePtr(s *string) (*time.Time, error) {
 	if s == nil || *s == "" {
@@ -81,7 +87,19 @@ func (s *ChapterService) Create(ctx context.Context, in CreateChapterInput) (Cha
 		in.State = "needs_review"
 	}
 	if in.Access == "" {
-		in.Access = "public"
+		in.Access = s.defaultAccess
+		if in.Access == "" {
+			in.Access = "public"
+		}
+	}
+	// Limite maximo de capitulos por serie (0 = sem limite).
+	if s.maxChaptersPerSeries > 0 && in.SeriesID != "" {
+		var count int
+		if err := s.db.QueryRowContext(ctx,
+			"SELECT count(*) FROM chapters WHERE series_id=$1", in.SeriesID,
+		).Scan(&count); err == nil && count >= s.maxChaptersPerSeries {
+			return Chapter{}, errors.New("limite de capitulos por serie atingido")
+		}
 	}
 	var pubAt *time.Time
 	if in.PublicAt != nil && *in.PublicAt != "" {
@@ -148,6 +166,10 @@ func (s *ChapterService) List(ctx context.Context, seriesID string, publicOnly b
 		if numberAmbiguous.Valid {
 			ch.NumberAmbiguous = numberAmbiguous.Bool
 		}
+		// Compute IsNew: chapter created in last 7 days
+		if t, err := time.Parse(time.RFC3339, ch.CreatedAt); err == nil {
+			ch.IsNew = time.Since(t) <= 7*24*time.Hour
+		}
 		out = append(out, ch)
 	}
 	return out, rows.Err()
@@ -177,6 +199,10 @@ func (s *ChapterService) Get(ctx context.Context, id string) (Chapter, error) {
 	}
 	if numberAmbiguous.Valid {
 		ch.NumberAmbiguous = numberAmbiguous.Bool
+	}
+	// Compute IsNew: chapter created in last 7 days
+	if t, err := time.Parse(time.RFC3339, ch.CreatedAt); err == nil {
+		ch.IsNew = time.Since(t) <= 7*24*time.Hour
 	}
 	return ch, nil
 }

@@ -1,9 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useState } from "react";
+import { API_URL } from "@/lib/api";
 import { UploadProvider, useUploadStore, summarizeBatch } from "@/lib/upload-store";
+import { usePendingReportsCount, useUserMe } from "@/lib/api";
 import UploadTray from "./admin/_components/UploadTray";
 
 type NavItem = { label: string; href: string };
@@ -19,6 +21,7 @@ const ICONS: Record<string, string> = {
   chevron: "m6 9 6 6 6-6",
   logout: "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9",
   search: "m21 21-4.3-4.3M17 11a6 6 0 1 1-12 0 6 6 0 0 1 12 0",
+  alert: "M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0",
 };
 
 const Icon = ({ name, className = "w-[18px] h-[18px]" }: { name: string; className?: string }) => (
@@ -35,23 +38,42 @@ const GROUPS: NavGroup[] = [
     items: [
       { label: "Séries", href: "/admin/series" },
       { label: "Capítulos", href: "/admin/chapters" },
+      { label: "Tags de conteúdo", href: "/admin/content-tags" },
+      { label: "Gêneros", href: "/admin/genres" },
     ],
   },
-  { label: "Usuários", icon: "users", items: [{ label: "Usuários", href: "/admin/users" }] },
-  { label: "VIP", icon: "crown", items: [{ label: "Planos", href: "/admin/vip" }] },
+   { label: "Usuários", icon: "users", items: [{ label: "Usuários", href: "/admin/users" }, { label: "Funções", href: "/admin/roles" }] },
+   { label: "Moderação", icon: "alert", items: [{ label: "Denúncias", href: "/admin/reports" }, { label: "Auditoria", href: "/admin/audit" }] },
+    { label: "VIP", icon: "crown", items: [{ label: "Planos", href: "/admin/vip" }, { label: "Vouchers", href: "/admin/vip/vouchers" }, { label: "Cupons", href: "/admin/vip/coupons" }, { label: "Pedidos", href: "/admin/vip/orders" }, { label: "Assinaturas", href: "/admin/vip/memberships" }] },
   {
     label: "Configurações",
     icon: "cog",
     items: [
-      { label: "Geral", href: "/admin/settings?group=site" },
-      { label: "Busca", href: "/admin/settings?group=search" },
-      { label: "Interface", href: "/admin/settings?group=ui" },
-      { label: "Interno", href: "/admin/settings?group=internal" },
+       { label: "Geral", href: "/admin/settings?group=site" },
+       { label: "Busca", href: "/admin/settings?group=search" },
+       { label: "Interface", href: "/admin/settings?group=ui" },
+       { label: "Interno", href: "/admin/settings?group=internal" },
+       { label: "Leitura", href: "/admin/settings?group=reading" },
+       { label: "VIP", href: "/admin/settings?group=vip" },
+       { label: "Conteúdo", href: "/admin/settings?group=content" },
+       { label: "Analytics", href: "/admin/settings?group=analytics" },
+       { label: "Segurança", href: "/admin/settings?group=security" },
     ],
   },
 ];
 
 const basePath = (href: string) => href.split("?")[0];
+
+function PendingReportsBadge() {
+  const { data } = usePendingReportsCount();
+  const count = data?.count ?? 0;
+  if (count <= 0) return null;
+  return (
+    <span className="ml-auto inline-flex min-w-[20px] items-center justify-center rounded-full bg-red-500 px-1.5 text-[10px] font-bold leading-5 text-white">
+      {count > 99 ? "99+" : count}
+    </span>
+  );
+}
 
 function GlobalUploadIndicator() {
   const { items, batchId, seriesId } = useUploadStore();
@@ -77,11 +99,50 @@ function GlobalUploadIndicator() {
 
 export default function ClientLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const router = useRouter();
+  const searchParams = useSearchParams();
   const [collapsed, setCollapsed] = useState(false);
   const [open, setOpen] = useState<Set<string>>(new Set(["Geral", "Catálogo"]));
+  const [online, setOnline] = useState<boolean | null>(null);
+  const { data: user } = useUserMe();
 
-  const isActive = (href: string) =>
-    !href.includes("?") && (href === "/admin" ? pathname === "/admin" : pathname.startsWith(href));
+  const initials = user?.user_id ? user.user_id.slice(0, 2).toUpperCase() : "";
+
+  useEffect(() => {
+    let active = true;
+    const check = async () => {
+      try {
+        const res = await fetch(`${API_URL}/healthz`);
+        if (active) setOnline(res.ok);
+      } catch {
+        if (active) setOnline(false);
+      }
+    };
+    check();
+    const id = setInterval(check, 30000);
+    return () => {
+      active = false;
+      clearInterval(id);
+    };
+  }, []);
+
+  async function logout() {
+    try { await fetch(`${API_URL}/auth/logout`, { method: "POST", credentials: "include" }); } catch {}
+    router.replace("/auth/login");
+  }
+
+  const isActive = (href: string) => {
+    if (href.includes("?")) {
+      const [path, query] = href.split("?");
+      if (pathname !== path) return false;
+      const params = new URLSearchParams(query);
+      for (const [k, v] of params.entries()) {
+        if (searchParams.get(k) !== v) return false;
+      }
+      return true;
+    }
+    return href === "/admin" ? pathname === "/admin" : pathname.startsWith(href);
+  };
 
   const toggle = (label: string) =>
     setOpen((prev) => {
@@ -133,6 +194,7 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
                 >
                   <Icon name={group.icon} />
                   {!collapsed && <span>{group.label}</span>}
+                  {!collapsed && item.href === "/admin/reports" && <PendingReportsBadge />}
                 </Link>
               );
             }
@@ -167,6 +229,7 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
                         }`}
                       >
                         {item.label}
+                        {item.href === "/admin/reports" && <PendingReportsBadge />}
                       </Link>
                     ))}
                   </div>
@@ -178,6 +241,7 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
 
         <div className="border-t border-white/5 p-3">
           <button
+            onClick={logout}
             title="Sair"
             className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-slate-400 transition-colors hover:bg-red-500/10 hover:text-red-300 ${
               collapsed ? "justify-center" : ""
@@ -203,23 +267,21 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
             <p className="hidden text-xs text-slate-500 sm:block">Painel administrativo do MangaShelf</p>
           </div>
 
-          <div className="ml-auto flex items-center gap-4">
-            <GlobalUploadIndicator />
-            <label className="hidden w-64 items-center gap-2 rounded-full border border-white/10 bg-white/5 px-4 py-2 text-slate-500 focus-within:border-indigo-400/50 md:flex">
-              <Icon name="search" className="h-4 w-4" />
-              <input
-                placeholder="Buscar"
-                className="w-full bg-transparent text-sm text-slate-200 outline-none placeholder:text-slate-500"
-              />
-            </label>
-            <div className="hidden items-center gap-2 rounded-full border border-emerald-400/20 bg-emerald-400/10 px-3 py-1.5 text-xs font-medium text-emerald-300 md:flex">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-              Sistema online
-            </div>
-            <div className="h-9 w-9 overflow-hidden rounded-full border border-white/10">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="/covers/solo-leveling.png" alt="Admin" className="h-full w-full object-cover" />
-            </div>
+           <div className="ml-auto flex items-center gap-4">
+              {initials && (
+                <div className="flex h-8 w-8 items-center justify-center rounded-full bg-indigo-500/20 text-indigo-300 text-xs font-bold" aria-label="Usuário">
+                  {initials}
+                </div>
+              )}
+              <GlobalUploadIndicator />
+             <Link href="/" className="hidden items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-medium text-slate-300 transition-colors hover:bg-white/10 hover:text-white md:flex">
+               <Icon name="home" className="h-3.5 w-3.5" />
+               Voltar ao site
+             </Link>
+             <div className={`hidden items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium md:flex ${online ? "border-emerald-400/20 bg-emerald-400/10 text-emerald-300" : "border-red-400/20 bg-red-400/10 text-red-300"}`}>
+               <span className={`h-1.5 w-1.5 rounded-full ${online ? "bg-emerald-400" : "bg-red-400"}`} />
+               {online ? "Sistema online" : "Offline"}
+             </div>
           </div>
         </header>
 

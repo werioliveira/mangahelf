@@ -10,36 +10,71 @@ import (
 )
 
 type Setting struct {
-	Key         string      `json:"key"`
-	Value       json.RawMessage `json:"value"`
-	Type        string      `json:"type"`
-	SettingGroup string     `json:"setting_group"`
-	UpdatedAt   string      `json:"updated_at"`
+	Key          string          `json:"key"`
+	Value        json.RawMessage `json:"value"`
+	Type         string          `json:"type"`
+	SettingGroup string          `json:"setting_group"`
+	UpdatedAt    string          `json:"updated_at"`
+}
+
+type cacheEntry struct {
+	setting  Setting
+	cachedAt time.Time
 }
 
 type SettingService struct {
-	db     *sql.DB
-	mu     sync.RWMutex
-	cache  map[string]Setting
-	ttl    time.Duration
+	db    *sql.DB
+	mu    sync.RWMutex
+	cache map[string]cacheEntry
+	ttl   time.Duration
 }
 
 func NewSettingService(db *sql.DB) *SettingService {
 	return &SettingService{
-		db:   db,
-		cache: make(map[string]Setting),
+		db:    db,
+		cache: make(map[string]cacheEntry),
 		ttl:   60 * time.Second,
 	}
+}
+
+// getCacheTTL retorna o TTL configurado em settings_cache_ttl_sec, ou o default.
+// Le o valor direto do cache/banco sem chamar Get (evita recursao).
+func (s *SettingService) getCacheTTL(ctx context.Context) time.Duration {
+	s.mu.RLock()
+	entry, ok := s.cache["settings_cache_ttl_sec"]
+	s.mu.RUnlock()
+	if !ok || time.Since(entry.cachedAt) >= s.ttl {
+		var value json.RawMessage
+		err := s.db.QueryRowContext(ctx,
+			"SELECT value FROM settings WHERE key=$1",
+			"settings_cache_ttl_sec",
+		).Scan(&value)
+		if err != nil {
+			return s.ttl
+		}
+		setting := Setting{Key: "settings_cache_ttl_sec", Value: value}
+		s.mu.Lock()
+		s.cache["settings_cache_ttl_sec"] = cacheEntry{setting: setting, cachedAt: time.Now()}
+		s.mu.Unlock()
+		entry = cacheEntry{setting: setting, cachedAt: time.Now()}
+	}
+	var secs int
+	if err := json.Unmarshal(entry.setting.Value, &secs); err != nil || secs <= 0 {
+		return s.ttl
+	}
+	return time.Duration(secs) * time.Second
 }
 
 // Get retorna uma configuração pela chave. Busca no cache primeiro; se não
 // encontrar ou expirar, consulta o banco de dados.
 func (s *SettingService) Get(ctx context.Context, key string) (Setting, bool, error) {
+	ttl := s.getCacheTTL(ctx)
+
 	s.mu.RLock()
-	setting, ok := s.cache[key]
+	entry, ok := s.cache[key]
 	s.mu.RUnlock()
-	if ok {
-		return setting, true, nil
+	if ok && time.Since(entry.cachedAt) < ttl {
+		return entry.setting, true, nil
 	}
 
 	var value json.RawMessage
@@ -55,7 +90,7 @@ func (s *SettingService) Get(ctx context.Context, key string) (Setting, bool, er
 		return Setting{}, false, err
 	}
 
-	setting = Setting{
+	setting := Setting{
 		Key:          key,
 		Value:        value,
 		Type:         typ,
@@ -63,7 +98,7 @@ func (s *SettingService) Get(ctx context.Context, key string) (Setting, bool, er
 		UpdatedAt:    updatedAt,
 	}
 	s.mu.Lock()
-	s.cache[key] = setting
+	s.cache[key] = cacheEntry{setting: setting, cachedAt: time.Now()}
 	s.mu.Unlock()
 
 	return setting, true, nil
@@ -95,6 +130,19 @@ func (s *SettingService) GetBool(ctx context.Context, key string) (bool, bool, e
 	return b, true, nil
 }
 
+// GetInt retorna o valor de uma configuração como inteiro.
+func (s *SettingService) GetInt(ctx context.Context, key string) (int, bool, error) {
+	setting, ok, err := s.Get(ctx, key)
+	if err != nil || !ok {
+		return 0, false, err
+	}
+	var n int
+	if err := json.Unmarshal(setting.Value, &n); err != nil {
+		return 0, false, err
+	}
+	return n, true, nil
+}
+
 // GetGroup retorna todas as configurações de um grupo.
 func (s *SettingService) GetGroup(ctx context.Context, group string) ([]Setting, error) {
 	rows, err := s.db.QueryContext(ctx,
@@ -113,7 +161,7 @@ func (s *SettingService) GetGroup(ctx context.Context, group string) ([]Setting,
 			return nil, err
 		}
 		s.mu.Lock()
-		s.cache[setting.Key] = setting
+		s.cache[setting.Key] = cacheEntry{setting: setting, cachedAt: time.Now()}
 		s.mu.Unlock()
 		out = append(out, setting)
 	}
@@ -176,7 +224,7 @@ func (s *SettingService) IsStaff(ctx context.Context, userID string) (bool, erro
 // Reload recarrega todas as configurações do banco para o cache.
 func (s *SettingService) Reload(ctx context.Context) error {
 	s.mu.Lock()
-	s.cache = make(map[string]Setting)
+	s.cache = make(map[string]cacheEntry)
 	s.mu.Unlock()
 
 	rows, err := s.db.QueryContext(ctx,
@@ -193,7 +241,7 @@ func (s *SettingService) Reload(ctx context.Context) error {
 			return err
 		}
 		s.mu.Lock()
-		s.cache[setting.Key] = setting
+		s.cache[setting.Key] = cacheEntry{setting: setting, cachedAt: time.Now()}
 		s.mu.Unlock()
 	}
 	return nil

@@ -3,6 +3,7 @@
 @tailwind utilities;
 
 /* Tokens extraídos do design base (base44html/index-Dy0lqq26.css) */
+/* Valores podem ser sobrescritos via CMS (PublicSettingsProvider) */
 @layer base {
   :root {
     --background: 240 10% 6%;
@@ -11,20 +12,24 @@
     --card-foreground: 0 0% 95%;
     --popover: 240 8% 9%;
     --popover-foreground: 0 0% 95%;
-    --primary: 239 84% 67%;
+    --primary: var(--theme-primary-hsl, 239 84% 67%);
     --primary-foreground: 0 0% 100%;
     --secondary: 240 6% 14%;
     --secondary-foreground: 0 0% 90%;
     --muted: 240 5% 16%;
     --muted-foreground: 240 5% 55%;
-    --accent: 187 92% 42%;
+    --accent: var(--theme-accent-hsl, 187 92% 42%);
     --accent-foreground: 0 0% 100%;
     --destructive: 0 84.2% 60.2%;
     --destructive-foreground: 0 0% 98%;
     --border: 240 6% 18%;
     --input: 240 6% 18%;
-    --ring: 239 84% 67%;
-    --radius: 0.75rem;
+    --ring: var(--theme-primary-hsl, 239 84% 67%);
+    --radius: var(--theme-radius, 0.75rem);
+    /* Fontes ativas: apontam para as fontes carregadas pelo next/font.
+       O provider troca entre var(--font-body) e var(--font-heading). */
+    --font-body-active: var(--font-body);
+    --font-heading-active: var(--font-heading);
   }
 
   * {
@@ -37,6 +42,10 @@
 }
 
 @layer utilities {
+  .aspect-cover {
+    aspect-ratio: var(--cover-aspect, 3 / 4);
+  }
+
   .scrollbar-hide {
     -ms-overflow-style: none;
     scrollbar-width: none;
@@ -79,5 +88,35 @@
   }
   50% {
     opacity: 0.75;
+  }
+}
+
+/* Skeleton shimmer (apenas transform/opacity) */
+.skeleton-shimmer {
+  position: relative;
+  overflow: hidden;
+}
+.skeleton-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.06) 50%,
+    transparent 100%
+  );
+  animation: shimmer 1.4s ease-in-out infinite;
+}
+@keyframes shimmer {
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-shimmer::after {
+    animation: none;
   }
 }

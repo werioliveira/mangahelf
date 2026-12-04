@@ -16,6 +16,7 @@ import (
 	"github.com/mangashelf/mangashelf/internal/config"
 	"github.com/mangashelf/mangashelf/internal/ports"
 	"github.com/mangashelf/mangashelf/internal/queue"
+	"github.com/mangashelf/mangashelf/internal/services"
 )
 
 func main() {
@@ -87,7 +88,9 @@ func main() {
 		concurrency = 2
 	}
 
-	server := queue.NewServer(redisAddr, concurrency, db, storage)
+	webhookSvc := services.NewWebhookService(db)
+
+	server := queue.NewServer(redisAddr, concurrency, db, storage, webhookSvc)
 
 	// Trava de reversao da Etapa 10: com UPLOAD_PIPELINE_ENABLED=false o worker
 	// pausa o consumo (nao inicia o servidor Asynq) sem descartar jobs ja

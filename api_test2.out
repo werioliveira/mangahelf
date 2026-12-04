@@ -1,0 +1,2 @@
+2026/11/30 21:44:41 [AGE01DT034452/p3MpbtuMjD-000001] "GET http://localhost:8080/chapters/18d75813-7fcd-42a0-a45e-17905b213ac9/pages HTTP/1.1" from [::1]:65449 - 200 3B in 27.5839ms
+2026/11/30 21:44:42 [AGE01DT034452/p3MpbtuMjD-000002] "GET http://localhost:8080/ranking?period=weekly&limit=5 HTTP/1.1" from [::1]:65449 - 200 2713B in 5.3452ms

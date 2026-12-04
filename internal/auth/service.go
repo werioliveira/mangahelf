@@ -109,7 +109,7 @@ func (s *Service) Register(ctx context.Context, in RegisterInput) (*User, error)
 	username := strings.ToLower(strings.TrimSpace(in.Username))
 	password := NormalizePassword(in.Password)
 
-	if err := ValidatePasswordPolicy(password, email, username); err != nil {
+	if err := ValidatePasswordPolicy(password, email, username, s.cfg.PasswordMinLength); err != nil {
 		return nil, err
 	}
 	if err := CheckCommonPassword(password); err != nil {
@@ -317,7 +317,7 @@ func (s *Service) ForgotPassword(ctx context.Context, email string, ip netip.Add
 
 func (s *Service) ResetPassword(ctx context.Context, token, newPassword string) error {
 	password := NormalizePassword(newPassword)
-	if err := ValidatePasswordPolicy(password, "", ""); err != nil {
+	if err := ValidatePasswordPolicy(password, "", "", s.cfg.PasswordMinLength); err != nil {
 		return err
 	}
 	if err := CheckCommonPassword(password); err != nil {
@@ -372,7 +372,7 @@ func (s *Service) ChangePassword(ctx context.Context, userID uuid.UUID, current,
 	}
 
 	password := NormalizePassword(new)
-	if err := ValidatePasswordPolicy(password, u.Email, u.Username); err != nil {
+	if err := ValidatePasswordPolicy(password, u.Email, u.Username, s.cfg.PasswordMinLength); err != nil {
 		return err
 	}
 	if err := CheckCommonPassword(password); err != nil {

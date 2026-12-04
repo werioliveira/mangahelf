@@ -64,7 +64,7 @@ func (s *RankingService) RecordView(ctx context.Context, seriesID string, userID
 }
 
 // Ranking retorna as series mais lidas no período, ordenadas por views.
-func (s *RankingService) Ranking(ctx context.Context, period string, limit int) ([]RankedSeries, error) {
+func (s *RankingService) Ranking(ctx context.Context, period string, limit int, includeAdult bool) ([]RankedSeries, error) {
 	d, err := periodDuration(period)
 	if err != nil {
 		return nil, err
@@ -78,7 +78,12 @@ func (s *RankingService) Ranking(ctx context.Context, period string, limit int) 
 
 	since := time.Now().UTC().Add(-d)
 
-	query := `SELECT s.id, s.title, s.slug, s.synopsis, s.type, s.status, s.demography, s.original_language, s.release_year, s.access, s.publication_status, s.published_at, s.public_at, s.cover_storage_key, s.group_id, s.created_at, s.updated_at, COALESCE((SELECT COUNT(*) FROM chapters c WHERE c.series_id = s.id AND c.state = 'published'), 0), COUNT(v.id) AS views FROM series s LEFT JOIN series_views v ON v.series_id = s.id AND v.viewed_at >= $1 WHERE s.publication_status = 'published' GROUP BY s.id, s.title, s.slug, s.synopsis, s.type, s.status, s.demography, s.original_language, s.release_year, s.access, s.publication_status, s.published_at, s.public_at, s.cover_storage_key, s.group_id, s.created_at, s.updated_at ORDER BY views DESC, s.title ASC LIMIT $2`
+	adultFilter := ""
+	if !includeAdult {
+		adultFilter = " AND NOT EXISTS (SELECT 1 FROM series_tags st JOIN content_tags ct ON ct.id = st.tag_id WHERE st.series_id = s.id AND ct.category = 'content_warning' AND ct.slug IN ('18', '+18'))"
+	}
+
+	query := `SELECT s.id, s.title, s.slug, s.synopsis, s.type, s.status, s.demography, s.original_language, s.release_year, s.access, s.publication_status, s.published_at, s.public_at, s.cover_storage_key, s.group_id, s.created_at, s.updated_at, COALESCE(s.rating_avg, 0), COALESCE(s.rating_count, 0), COALESCE((SELECT COUNT(*) FROM chapters c WHERE c.series_id = s.id AND c.state = 'published'), 0), COUNT(v.id) AS views FROM series s LEFT JOIN series_views v ON v.series_id = s.id AND v.viewed_at >= $1 WHERE s.publication_status = 'published'` + adultFilter + ` GROUP BY s.id, s.title, s.slug, s.synopsis, s.type, s.status, s.demography, s.original_language, s.release_year, s.access, s.publication_status, s.published_at, s.public_at, s.cover_storage_key, s.group_id, s.created_at, s.updated_at, s.rating_avg, s.rating_count ORDER BY views DESC, s.title ASC LIMIT $2`
 
 	rows, err := s.db.QueryContext(ctx, query, since, limit)
 	if err != nil {
@@ -94,7 +99,7 @@ func (s *RankingService) Ranking(ctx context.Context, period string, limit int) 
 		var pubAt, publishedAt sql.NullTime
 		var releaseYear sql.NullInt32
 		var chapterCount int
-		if err := rows.Scan(&rs.ID, &rs.Title, &rs.Slug, &rs.Synopsis, &rs.Type, &rs.Status, &rs.Demography, &rs.OriginalLanguage, &releaseYear, &rs.Access, &rs.PublicationStatus, &publishedAt, &pubAt, &coverKey, &gid, &rs.CreatedAt, &rs.UpdatedAt, &chapterCount, &rs.Views); err != nil {
+		if err := rows.Scan(&rs.ID, &rs.Title, &rs.Slug, &rs.Synopsis, &rs.Type, &rs.Status, &rs.Demography, &rs.OriginalLanguage, &releaseYear, &rs.Access, &rs.PublicationStatus, &publishedAt, &pubAt, &coverKey, &gid, &rs.CreatedAt, &rs.UpdatedAt, &rs.RatingAvg, &rs.RatingCount, &chapterCount, &rs.Views); err != nil {
 			return nil, err
 		}
 		rs.ChapterCount = chapterCount

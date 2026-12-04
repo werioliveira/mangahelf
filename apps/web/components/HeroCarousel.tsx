@@ -21,6 +21,8 @@ export function HeroCarousel({ items }: { items: Series[] }) {
   const prev = items[(index - 1 + items.length) % items.length];
   const next = items[(index + 1) % items.length];
 
+  if (!current) return null;
+
   const sideCover = (s: Series, pos: "left" | "right") => (
     <div
       className={`absolute ${

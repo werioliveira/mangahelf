@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { TrendingUp } from "lucide-react";
 import type { Period } from "@/lib/data";
 import { RankRow } from "./RankRow";
-import { fetchRanking, type RankingSeries } from "@/lib/api.server";
+import { fetchRanking, type RankingSeries } from "@/lib/api";
 
 const tabs: { id: Period; label: string }[] = [
   { id: "weekly", label: "Semanal" },
@@ -85,7 +85,7 @@ export function PopularList() {
                 type: (s.type as any) ?? "Manga",
                 genres: [],
                 rating: s.rating_avg ?? 0,
-                chapters: s.chapter_count,
+                chapters: s.chapter_count ?? 0,
                 cover: s.cover_storage_key ? `http://localhost:8081/insecure/plain/s3://mangashelf/${s.cover_storage_key}` : "",
                 views: String(s.views),
               }}

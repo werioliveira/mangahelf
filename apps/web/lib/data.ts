@@ -1,9 +1,21 @@
 export type SeriesType = "Manhwa" | "Manhua" | "Manga";
 
+export type ContentTag = {
+  id: string;
+  slug: string;
+  label: string;
+  description?: string;
+  category: "genre" | "content_warning" | "theme";
+  color: string;
+  created_at: string;
+  updated_at: string;
+};
+
 export type Chapter = {
   number: number;
   ago: string;
   isNew?: boolean;
+  is_new?: boolean;
 };
 
 export type Series = {
@@ -19,6 +31,8 @@ export type Series = {
   chapters: number;
   cover: string;
   views: string;
+  tags?: ContentTag[];
+  is_new?: boolean;
 };
 
 export type Update = {

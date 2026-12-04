@@ -38,6 +38,8 @@ const (
 	SearchView        Perm = "search.view"
 	SettingsManage    Perm = "settings.manage"
 	SettingsView      Perm = "settings.view"
+	ContentTagManage  Perm = "content_tag.manage"
+	ContentTagView    Perm = "content_tag.view"
 )
 
 type ScopeKind int
@@ -84,6 +86,8 @@ var Catalog = []Def{
 	{SearchView, "Visualizar configurações de busca", []ScopeKind{Global}, false},
 	{SettingsManage, "Gerenciar configurações", []ScopeKind{Global}, true},
 	{SettingsView, "Visualizar configurações", []ScopeKind{Global}, false},
+	{ContentTagManage, "Gerenciar tags de conteúdo", []ScopeKind{Global}, false},
+	{ContentTagView, "Visualizar tags de conteúdo", []ScopeKind{Global}, false},
 }
 
 func (d Def) allowsScope(k ScopeKind) bool {

@@ -49,7 +49,7 @@ export function UpdateCard({ series, chapters }: ManhwaCardProps) {
         href={`/manga/${series.slug}`}
         className="block outline-none focus-visible:ring-2 focus-visible:ring-[#38bdf8] focus-visible:ring-inset"
       >
-        <div className="relative aspect-[3/4] w-full overflow-hidden bg-[#0b1424]">
+        <div className="relative aspect-cover w-full overflow-hidden bg-[#0b1424]">
           {showCover ? (
             <Image
               src={series.cover}
@@ -62,7 +62,7 @@ export function UpdateCard({ series, chapters }: ManhwaCardProps) {
           ) : (
             <div
               aria-hidden="true"
-              className="absolute inset-0 grid place-items-center bg-gradient-to-br from-[#12304f] to-[#1b1d4a] text-5xl font-extrabold text-white/25"
+              className="absolute inset-0 grid place-items-center bg-gradient-to-br from-primary/30 via-secondary to-background text-5xl font-extrabold text-white/25"
             >
               {series.title.charAt(0)}
             </div>
@@ -76,12 +76,12 @@ export function UpdateCard({ series, chapters }: ManhwaCardProps) {
             }}
           />
 
-          <span className="absolute left-2 top-2 rounded-md bg-[#2563eb] px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white">
+          <span className="absolute left-2 top-2 rounded-md bg-primary px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-primary-foreground">
             {series.type}
           </span>
 
           {list[0]?.isNew && (
-            <span className="absolute right-2 top-2 rounded-md bg-[#0284c7] px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white">
+            <span className="absolute right-2 top-2 rounded-md bg-accent px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-accent-foreground">
               Novo
             </span>
           )}

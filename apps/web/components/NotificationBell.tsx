@@ -1,15 +1,16 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Bell } from "lucide-react";
+import { Bell, CheckCheck } from "lucide-react";
 import Link from "next/link";
-
-type Notif = { id: string; title: string; message: string; cover?: string; mangaId?: string; read: boolean };
+import Image from "next/image";
+import { useNotifications, type NotificationItem } from "@/lib/api";
+import { markAllNotificationsRead } from "@/lib/server-actions";
 
 export function NotificationBell() {
   const [open, setOpen] = useState(false);
-  const [notifs, setNotifs] = useState<Notif[]>([]);
   const ref = useRef<HTMLDivElement>(null);
+  const { data: notifs, mutate, isLoading } = useNotifications();
 
   useEffect(() => {
     const handler = (e: MouseEvent) => {
@@ -19,7 +20,7 @@ export function NotificationBell() {
     return () => document.removeEventListener("mousedown", handler);
   }, []);
 
-  const unread = notifs.filter((n) => !n.read).length;
+  const unread = notifs?.filter((n) => !n.read).length ?? 0;
 
   return (
     <div ref={ref} className="relative">
@@ -43,16 +44,32 @@ export function NotificationBell() {
       >
         <div className="flex items-center justify-between px-4 py-3 border-b border-border/60">
           <p className="text-sm font-black text-foreground">Notificações</p>
+          {unread > 0 && (
+            <form action={markAllNotificationsRead}>
+              <button
+                type="submit"
+                className="flex items-center gap-1 text-xs px-2 py-1 text-primary hover:bg-primary/10 rounded-lg transition-colors"
+              >
+                <CheckCheck className="w-3 h-3" />
+                Marcar todas como lidas
+              </button>
+            </form>
+          )}
         </div>
-        {notifs.length === 0 ? (
+        {isLoading ? (
+          <div className="px-4 py-8 text-center">
+            <Bell className="w-8 h-8 text-muted-foreground mx-auto mb-2 animate-spin" />
+            <p className="text-sm text-muted-foreground">Carregando...</p>
+          </div>
+        ) : notifs?.length === 0 ? (
           <div className="px-4 py-8 text-center">
             <Bell className="w-8 h-8 text-muted-foreground mx-auto mb-2" />
             <p className="text-sm text-muted-foreground">Nenhuma notificação</p>
-            <p className="text-xs text-muted-foreground/60 mt-1">Favorite séries para receber atualizações</p>
+            <p className="text-xs text-muted-foreground/60 mt-1">Siga séries para receber atualizações</p>
           </div>
         ) : (
           <div className="max-h-80 overflow-y-auto divide-y divide-border/60">
-            {notifs.map((n) => (
+            {notifs?.map((n: NotificationItem) => (
               <Link
                 key={n.id}
                 href={n.mangaId ? `/manga/${n.mangaId}` : "#"}
@@ -60,8 +77,14 @@ export function NotificationBell() {
                 className={`w-full flex items-start gap-3 px-4 py-3 hover:bg-secondary/50 transition-colors text-left ${!n.read ? "bg-primary/5" : ""}`}
               >
                 {n.cover ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={n.cover} alt="" className="w-9 h-12 rounded-lg object-cover flex-shrink-0 ring-1 ring-white/5" />
+                  <Image
+                    src={n.cover}
+                    alt=""
+                    width={36}
+                    height={48}
+                    className="w-9 h-12 rounded-lg object-cover flex-shrink-0 ring-1 ring-white/5"
+                    sizes="36px"
+                  />
                 ) : (
                   <div className="w-9 h-12 rounded-lg bg-secondary flex items-center justify-center flex-shrink-0">
                     <Bell className="w-4 h-4 text-muted-foreground" />

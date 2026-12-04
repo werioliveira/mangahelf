@@ -25,8 +25,8 @@ const config: Config = {
         sm: "calc(var(--radius) - 4px)",
       },
       fontFamily: {
-        heading: ["var(--font-heading)", "sans-serif"],
-        body: ["var(--font-body)", "sans-serif"],
+        heading: ["var(--font-heading-active)", "sans-serif"],
+        body: ["var(--font-body-active)", "sans-serif"],
       },
     },
   },

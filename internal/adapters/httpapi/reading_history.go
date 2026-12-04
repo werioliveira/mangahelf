@@ -28,6 +28,7 @@ func NewReadingHistoryHandler(historySvc *services.ReadingHistoryService, authSv
 func (h *ReadingHistoryHandler) RegisterRoutes(r *authz.Router) {
 	r.HandlePolicy(http.MethodPut, "/me/reading-progress", authz.Authenticated(), h.putProgress)
 	r.HandlePolicy(http.MethodGet, "/me/reading-progress/{series_id}", authz.Authenticated(), h.getProgress)
+	r.HandlePolicy(http.MethodGet, "/me/chapter-reads", authz.Authenticated(), h.getChapterReads)
 	r.HandlePolicy(http.MethodGet, "/me/reading-history", authz.Authenticated(), h.listHistory)
 	r.HandlePolicy(http.MethodDelete, "/me/reading-history/{series_id}", authz.Authenticated(), h.deleteSeries)
 	r.HandlePolicy(http.MethodDelete, "/me/reading-history", authz.Authenticated(), h.deleteAll)
@@ -133,6 +134,25 @@ func (h *ReadingHistoryHandler) getProgress(w http.ResponseWriter, r *http.Reque
 	}
 	p.ReadChapterIDs = idsOrEmpty(ids)
 	writeJSON(w, http.StatusOK, p)
+}
+
+func (h *ReadingHistoryHandler) getChapterReads(w http.ResponseWriter, r *http.Request) {
+	userID, ok := h.userIDFromSession(r)
+	if !ok {
+		http.Error(w, "nao autenticado", http.StatusUnauthorized)
+		return
+	}
+	seriesID := r.URL.Query().Get("series_id")
+	if seriesID == "" {
+		http.Error(w, "series_id obrigatorio", http.StatusBadRequest)
+		return
+	}
+	_, ids, err := h.historySvc.GetProgress(r.Context(), userID, seriesID)
+	if err != nil {
+		http.Error(w, "erro ao buscar capitulos lidos", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"chapter_ids": idsOrEmpty(ids)})
 }
 
 func (h *ReadingHistoryHandler) listHistory(w http.ResponseWriter, r *http.Request) {

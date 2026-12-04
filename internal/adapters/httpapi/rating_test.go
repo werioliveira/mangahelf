@@ -26,7 +26,7 @@ func TestRatingHandlerRoutes(t *testing.T) {
 	seriesID := insertSeriesRating(ctx, db, t, "rating-handler-series")
 
 	ratingSvc := services.NewRatingService(db)
-	seriesSvc := services.NewSeriesService(db, nil, nil)
+	seriesSvc := services.NewSeriesService(db, nil, nil, "public")
 	authSvc := services.NewAuthService(db, nil)
 	handler := NewRatingHandler(ratingSvc, seriesSvc, authSvc)
 
@@ -211,4 +211,3 @@ func withSeriesID(req *http.Request, id string) *http.Request {
 	routeCtx.URLParams.Add("id", id)
 	return req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, routeCtx))
 }
-

@@ -32,7 +32,12 @@ func (h *RankingHandler) ranking(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	list, err := h.rankingSvc.Ranking(r.Context(), period, limit)
+	includeAdult := false
+	if c, err := r.Cookie("include_adult"); err == nil && c.Value == "true" {
+		includeAdult = true
+	}
+
+	list, err := h.rankingSvc.Ranking(r.Context(), period, limit, includeAdult)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return

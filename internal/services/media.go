@@ -206,3 +206,12 @@ func bytesEqualPrefix(a, b []byte) bool {
 	}
 	return true
 }
+
+// GetCoverURL returns the public URL for a cover storage key.
+func (m *MediaService) GetCoverURL(storageKey string) string {
+	base := strings.TrimRight(m.cfg.S3Endpoint, "/")
+	if m.cfg.ImagePipeline == "imgproxy" {
+		return fmt.Sprintf("%s/insecure/plain/s3://%s/%s", strings.TrimRight(m.cfg.ImgproxyBaseURL, "/"), m.cfg.S3Bucket, storageKey)
+	}
+	return fmt.Sprintf("%s/%s/%s", base, m.cfg.S3Bucket, storageKey)
+}

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { Upload } from "lucide-react";
 import { useParams, useRouter } from "next/navigation";
 import {
   API_URL,
@@ -67,7 +68,8 @@ export default function UploadPage() {
     try {
       const res = await fetch(`${API_URL}/admin/series`, { credentials: "include", headers: { "X-MS-Admin": "1" } });
       if (!res.ok) throw new Error(`Erro ${res.status}`);
-      const list = (await res.json()) as Array<{ id: string; title: string }>;
+      const data = await res.json();
+      const list = (data.items ?? []) as Array<{ id: string; title: string }>;
       const found = list.find((s) => s.id === id);
       if (found) setSeriesTitle(found.title);
     } catch (e) {
@@ -181,7 +183,7 @@ export default function UploadPage() {
                 onClick={() => fileInputRef.current?.click()}
                 className="mt-3 sm:mt-0 inline-flex items-center gap-2 rounded-lg border border-white/20 bg-white/5 px-4 py-2 text-sm font-medium text-indigo-300 hover:bg-white/10 hover:text-white transition-colors"
               >
-                <Icon name="plus" className="h-4 w-4" /> Selecionar arquivos
+                <Upload className="h-4 w-4" /> Selecionar arquivos
               </button>
               <p className="mt-2 text-xs text-slate-500">
                 ZIP, CBZ ou imagens (máx. 2 GB cada). RAR e 7Z não são suportados.

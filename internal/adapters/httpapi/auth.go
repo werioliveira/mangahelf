@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
@@ -19,11 +20,33 @@ import (
 )
 
 type AuthHandler struct {
-	svc *services.AuthService
+	svc         *services.AuthService
+	settingsSvc *services.SettingService
 }
 
 func NewAuthHandler(svc *services.AuthService) *AuthHandler {
 	return &AuthHandler{svc: svc}
+}
+
+// SetSettingsService injeta o servico de settings (opcional) para validar
+// password_min_length e outras politicas configuraveis via CMS.
+func (h *AuthHandler) SetSettingsService(s *services.SettingService) {
+	h.settingsSvc = s
+}
+
+func (h *AuthHandler) passwordMinLength(ctx context.Context) int {
+	if h.settingsSvc == nil {
+		return 0
+	}
+	setting, ok, err := h.settingsSvc.Get(ctx, "password_min_length")
+	if err != nil || !ok {
+		return 0
+	}
+	var n int
+	if err := json.Unmarshal(setting.Value, &n); err != nil {
+		return 0
+	}
+	return n
 }
 
 func (h *AuthHandler) RegisterRoutes(r *authz.Router) {
@@ -63,6 +86,10 @@ func (h *AuthHandler) register(w http.ResponseWriter, r *http.Request) {
 	email, password, ok := decodeCreds(r)
 	if !ok {
 		http.Error(w, "body invalido", http.StatusBadRequest)
+		return
+	}
+	if min := h.passwordMinLength(r.Context()); min > 0 && len(password) < min {
+		http.Error(w, "senha muito curta", http.StatusBadRequest)
 		return
 	}
 	u, err := h.svc.Register(r.Context(), email, "", password)
@@ -323,6 +350,10 @@ func (h *AuthHandler) setup(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "senha muito curta (minimo 12 caracteres)", http.StatusBadRequest)
 		return
 
+	}
+	if min := h.passwordMinLength(r.Context()); min > 12 && len(req.Password) < min {
+		http.Error(w, "senha muito curta", http.StatusBadRequest)
+		return
 	}
 	normalizedEmail := strings.ToLower(strings.TrimSpace(req.Email))
 	username := strings.ToLower(strings.TrimSpace(req.Username))

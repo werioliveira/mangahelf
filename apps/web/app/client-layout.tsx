@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
-import { useThemeSettings } from "@/lib/api";
+import { usePendingReportsCount } from "@/lib/api";
+import UploadTray from "./(admin)/admin/_components/UploadTray";
 import ReauthModal from "@/components/reauth-modal";
 
 const isAuthPath = (pathname: string) =>
@@ -17,7 +18,6 @@ const isAuthPath = (pathname: string) =>
 export default function ClientLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const isAdmin = pathname.startsWith("/admin");
-  const { data: theme } = useThemeSettings();
   const [showReauthModal, setShowReauthModal] = useState(false);
   const [reauthSuccess, setReauthSuccess] = useState(0);
 
@@ -105,16 +105,6 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
     // Retry the original request by triggering a revalidation
     window.dispatchEvent(new CustomEvent("ms:reauth_success"));
   };
-
-  // Session heartbeat - keep session alive every 10 minutes
-  // Injetar cores do CMS como CSS variables no <html>
-  useEffect(() => {
-    if (!theme) return;
-    const root = document.documentElement;
-    root.style.setProperty("--theme-primary", theme.primary);
-    root.style.setProperty("--theme-secondary", theme.secondary);
-    root.style.setProperty("--theme-accent", theme.accent);
-  }, [theme]);
 
   // Session heartbeat - keep session alive every 10 minutes
   useEffect(() => {

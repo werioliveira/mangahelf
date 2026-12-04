@@ -1,0 +1,23 @@
+2026/11/30 21:43:44 INFO banco conectado
+2026/11/30 21:43:44 INFO migrations aplicadas
+2026/11/30 21:43:44 INFO catalogo de permissoes sincronizado
+2026/11/30 21:43:44 INFO storage s3 inicializado bucket=mangashelf endpoint=http://localhost:9000
+2026/11/30 21:43:44 INFO rotas de auth registradas
+2026/11/30 21:43:44 INFO rotas de catalogo registradas
+2026/11/30 21:43:44 INFO rotas de ranking registradas
+2026/11/30 21:43:44 INFO rotas de favoritos registradas
+2026/11/30 21:43:44 INFO rotas de upload registradas
+2026/11/30 21:43:44 INFO rotas de leitor registradas
+2026/11/30 21:43:44 INFO rotas de vip registradas
+2026/11/30 21:43:44 INFO rotas de configuracoes registradas
+2026/11/30 21:43:44 INFO rotas de admin registradas
+2026/11/30 21:43:44 INFO rotas de publicacao registradas
+2026/11/30 21:43:44 INFO rotas de edicao de capitulo registradas
+2026/11/30 21:43:44 INFO rotas de upload registradas
+2026/11/30 21:43:44 INFO rotas de OIDC registradas
+2026/11/30 21:43:44 INFO rotas de passkey registradas
+2026/11/30 21:43:44 INFO rotas de busca registradas
+2026/11/30 21:43:44 INFO api ouvindo addr=:8080
+2026/11/30 21:44:41 INFO pages endpoint chamado chapterId=18d75813-7fcd-42a0-a45e-17905b213ac9 userID=""
+2026/11/30 21:44:41 INFO pages retornadas chapterId=18d75813-7fcd-42a0-a45e-17905b213ac9 count=0
+exit status 0xffffffff

@@ -4,6 +4,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { API_URL, Badge, Btn, Field, Icon, Modal, errMsg, inputCls, useToast, type Tone } from "./ui";
 import { CoverUploader } from "./CoverUploader";
 import { TagsInput } from "./TagsInput";
+import type { TagSuggestion, FilterOption } from "@/lib/api-types";
+import { Select } from "@/components/Select";
 
 // ============================================================================
 // Tipos
@@ -31,7 +33,8 @@ export type Series = {
   cover_storage_key: string | null;
   alt_titles: string[];
   authors: Author[];
-  tags: string[];
+  tags: TagSuggestion[];
+  genre: string;
   group_id: string | null;
   public_at: string | null;
   chapter_count: number;
@@ -103,6 +106,7 @@ const EMPTY: SeriesFormValues = {
   alt_titles: [],
   authors: [],
   tags: [],
+  genre: "",
   group_id: null,
   public_at: null,
 };
@@ -125,7 +129,24 @@ export function SeriesForm({ mode, series, onClose, onSubmit, busy }: Props) {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [slugTouched, setSlugTouched] = useState(false);
   const [activeSection, setActiveSection] = useState<string>("identification");
+  const [genres, setGenres] = useState<FilterOption[]>([]);
   const titleRef = useRef<HTMLInputElement>(null);
+
+  // Carrega gêneros do banco
+  useEffect(() => {
+    const fetchGenres = async () => {
+      try {
+        const res = await fetch(`${API_URL}/filters`, { credentials: "include" });
+        if (res.ok) {
+          const data = await res.json();
+          setGenres(data.genres ?? []);
+        }
+      } catch {
+        // silencioso
+      }
+    };
+    fetchGenres();
+  }, []);
 
   // Carrega dados ao editar
   useEffect(() => {
@@ -382,19 +403,11 @@ export function SeriesForm({ mode, series, onClose, onSubmit, busy }: Props) {
           {/* ============ Classificação ============ */}
           <FormSection id="classification" title="Classificação" icon="tag">
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              <Field label="Tipo">
-                <select
-                  value={form.type}
-                  className={inputCls}
-                  onChange={(e) => set("type", e.target.value as Series["type"])}
-                >
-                  {TYPE_OPTIONS.map((o) => (
-                    <option key={o.value} value={o.value}>
-                      {o.label}
-                    </option>
-                  ))}
-                </select>
-              </Field>
+               <Field label="Tipo">
+                 <div className="w-full">
+                   <Select value={form.type} onChange={(v) => set("type", v as Series["type"])} options={TYPE_OPTIONS} />
+                 </div>
+               </Field>
 
               <Field label="Status">
                 <div className="flex flex-wrap gap-2">
@@ -416,33 +429,23 @@ export function SeriesForm({ mode, series, onClose, onSubmit, busy }: Props) {
                 </div>
               </Field>
 
-              <Field label="Demografia">
-                <select
-                  value={form.demography}
-                  className={inputCls}
-                  onChange={(e) => set("demography", e.target.value as Series["demography"])}
-                >
-                  {DEMOGRAPHY_OPTIONS.map((o) => (
-                    <option key={o.value} value={o.value}>
-                      {o.label}
-                    </option>
-                  ))}
-                </select>
-              </Field>
+               <Field label="Demografia">
+                 <div className="w-full">
+                   <Select value={form.demography} onChange={(v) => set("demography", v as Series["demography"])} options={DEMOGRAPHY_OPTIONS} />
+                 </div>
+               </Field>
 
-              <Field label="Idioma original">
-                <select
-                  value={form.original_language}
-                  className={inputCls}
-                  onChange={(e) => set("original_language", e.target.value as Series["original_language"])}
-                >
-                  {LANGUAGE_OPTIONS.map((o) => (
-                    <option key={o.value} value={o.value}>
-                      {o.label}
-                    </option>
-                  ))}
-                </select>
-              </Field>
+               <Field label="Gênero" hint="Gênero principal da obra (ex.: Ação, Fantasia, Romance).">
+                 <div className="w-full">
+                   <Select value={form.genre} onChange={(v) => set("genre", v ?? "")} options={[{ value: "", label: "— selecionar gênero —" }, ...genres]} />
+                 </div>
+               </Field>
+
+               <Field label="Idioma original">
+                 <div className="w-full">
+                   <Select value={form.original_language} onChange={(v) => set("original_language", v as Series["original_language"])} options={LANGUAGE_OPTIONS} />
+                 </div>
+               </Field>
 
               <Field label="Ano de lançamento">
                 <input
@@ -472,17 +475,9 @@ export function SeriesForm({ mode, series, onClose, onSubmit, busy }: Props) {
                       className={`${inputCls} min-w-[180px] flex-1`}
                       onChange={(e) => updateAuthor(i, { name: e.target.value })}
                     />
-                    <select
-                      value={a.role}
-                      className={`${inputCls} w-40`}
-                      onChange={(e) => updateAuthor(i, { role: e.target.value as Author["role"] })}
-                    >
-                      {AUTHOR_ROLE_OPTIONS.map((o) => (
-                        <option key={o.value} value={o.value}>
-                          {o.label}
-                        </option>
-                      ))}
-                    </select>
+                    <div className="w-40">
+                      <Select value={a.role} onChange={(v) => updateAuthor(i, { role: (v ?? "author") as Author["role"] })} options={AUTHOR_ROLE_OPTIONS} />
+                    </div>
                     <button
                       type="button"
                       onClick={() => removeAuthor(i)}
@@ -503,11 +498,13 @@ export function SeriesForm({ mode, series, onClose, onSubmit, busy }: Props) {
               </div>
             </Field>
 
-            <Field label="Tags" hint="Gêneros, temas, elementos. Use Enter para adicionar.">
+            <Field label="Tags" hint="Tags de conteúdo: avisos, temas. (Gênero fica no campo separado acima).">
               <TagsInput
                 values={form.tags}
                 onChange={(tags) => set("tags", tags)}
-                suggestionsPath="/admin/tags?q="
+                suggestionsPath="/admin/tags-suggestions"
+                categoryFilter="content_warning"
+                placeholder="Adicionar tag (aviso/tema)…"
               />
             </Field>
           </FormSection>

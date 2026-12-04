@@ -99,9 +99,12 @@ func NormalizePassword(password string) string {
 	return norm.NFKC.String(password)
 }
 
-func ValidatePasswordPolicy(password, email, username string) error {
+func ValidatePasswordPolicy(password, email, username string, minLength int) error {
 	normalized := NormalizePassword(password)
-	if len(normalized) < 12 {
+	if minLength <= 0 {
+		minLength = 8
+	}
+	if len(normalized) < minLength {
 		return ErrPasswordTooShort
 	}
 	if len([]byte(normalized)) > 256 {

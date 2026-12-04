@@ -1,7 +1,96 @@
 # Changelog — MangaShelf
 
 ## Unreleased
+### Alterado
+- **Botões de ação da página `manga/[slug]` menores, reposicionados e sem layout shift**: `SeriesContinueButton`, `FollowButton` e `FavoriteButton` agora usam tamanho compacto (`h-8`, `rounded-lg`, `text-xs`, larguras mínimas fixas) e foram movidos para uma linha de ações logo abaixo dos metadados (antes da avaliação/sinopse). Como são renderizados condicionalmente (estado de loading/dados), adicionado `components/ButtonSkeleton.tsx` (placeholder `animate-pulse` com as mesmas dimensões) renderizado enquanto cada botão carrega — `SeriesContinueButton` deixou de retornar `null` no loading — evitando quebra de layout.
+- **Rebranding dos botões "Favoritar" e "Seguir/Salvar" na página `manga/[slug]`**: `FavoriteButton` e `FollowButton` alinhados ao design system (altura `h-9`, `rounded-xl`, `font-semibold`, estados ativos com borda/superfície translúcida e ícone preenchido com leve `scale`). Favorito ativo usa tom rose; Seguir ativo usa tom primary; repouso usa estilo outline consistente com os demais CTAs do herói.
+
+### Corrigido
+- **Erro `Cannot read properties of null (reading 'getBoundingClientRect')` no `TooltipBox`** (tooltips dos botões de favorito/seguir em `manga/[slug]`): o `e.currentTarget` era lido dentro do `setTimeout`, mas o React nula o `currentTarget` após o handler. Agora o elemento é capturado antes do timer (`const el = e.currentTarget`) e usado no `getBoundingClientRect`, com guarda contra `null`.
+- **Removida a exibição de rating (estrelas) no `RankRow`** (lista de views/popularidade do `PopularList`): mantida apenas a contagem de views (ícone de olho).
+- **`PopularList` não exibia dados (ranking vazio)**: o componente cliente `components/PopularList.tsx` importava `fetchRanking` de `lib/api.server.ts`, que é server-only (usa `next/headers` `cookies()` e `API_INTERNAL_URL`) e lançava exceção no navegador — o `catch` caía para `[]` ("Nenhuma leitura neste período"). Adicionado `fetchRanking`/`RankingSeries`/`RankingResponse` ao módulo cliente `lib/api.ts` (usa `API_URL` via `fetchAuth`, com CORS via `EXTRA_ORIGINS`) e `PopularList` passou a consumi-lo. O endpoint `GET /ranking` já retornava dados reais; a migration `0025_series_views` estava aplicada e as views sendo gravadas.
+- **Erro 404 em comentários de capítulos (`GET/POST /chapters/{chapter_id}/comments`)**: o `ChapterCommentHandler` existia em `internal/adapters/httpapi/chapter_comments.go` mas não estava registrado em `cmd/api/main.go`, então o backend devolvia 404 nos endpoints de comentários. Adicionada a instância de `ChapterCommentService` e o registro das rotas do handler, seguindo o padrão dos demais handlers.
+
 ### Adicionado
+- **Moderação de relatos** (Feature #8 do plano `docs/Plano novas features.md`):
+  - Migration `0033_reports`: tabela `reports` (`id`, `reporter_id`, `target_type` [`comment`], `target_id`, `reason`, `status` [`pending`|`resolved`|`dismissed`], `created_at`, `resolved_at`, `resolved_by`) com índice único `(reporter_id, target_type, target_id)` evitando denúncia duplicada e índices de status/alvo. Foco em **comentários** (conteúdo gerado por usuários)
+  - Serviço Go `internal/services/reports.go`: `CreateReport` (valida alvo [`comment`], motivo, comentário existente e proíbe denunciar o próprio comentário), `ListReports(status, cursor, limit)` com paginação por cursor, `ResolveReport`, `DismissReport` (admin não pode processar a própria denúncia) e `CountPendingReports`
+  - Handlers HTTP `internal/adapters/httpapi/reports.go`: `POST /reports` (autenticado), `GET /admin/reports` e `GET /admin/reports/pending-count` (permissão `report.view`), `POST /admin/reports/{id}/resolve` e `POST /admin/reports/{id}/dismiss` (permissão `report.handle`); rotas registradas em `cmd/api/main.go`
+  - Frontend Next.js: componente `ReportButton` (modal com motivo/detalhes) adicionado a cada comentário; página `/admin/reports` com tabela, filtro por status (segmented) e ações resolver/dispensar; item "Denúncias" no menu admin com badge de contagem de pendentes (`usePendingReportsCount`)
+  - Tipos e hooks SWR em `lib/api.ts` (`Report`, `createReport`, `useAdminReports`, `resolveReport`, `dismissReport`, `usePendingReportsCount`)
+  - Casos de borda: denúncia anônima não permitida; usuário não denuncia o próprio comentário nem repete denúncia do mesmo comentário; admin não resolve/dispensar a própria denúncia
+- **Recomendações** (Feature #5 do plano `docs/Plano novas features.md`):
+  - Serviço Go `internal/services/recommendations.go`:
+    - `GetRecommendationsForUser`: recomendações personalizadas baseadas nos gêneros das séries seguidas/avaliadas bem (rating >= 4), séries com alta avaliação pública (rating >= 4.0 e >= 5 avaliações), e séries semelhantes por tags das séries bem avaliadas
+    - `GetSimilarSeries`: endpoint público para séries similares por gênero (demography), tags e tipo (manga/manhwa/manhua)
+    - Fallback para séries populares quando não há histórico suficiente
+    - Ordenação por score de relevância e paginação com cursor
+  - Handlers HTTP: `GET /me/recommendations?cursor=&limit=` (autenticado) e `GET /recommendations?series_id=` (público)
+  - Frontend Next.js: seção "Recomendados para você" no home (usuário logado) com componente `RecommendedForYou`; seção "Séries similares" na página da série com componente `SimilarSeries`
+  - Componentes reutilizáveis com skeleton loading, tags coloridas, razão da recomendação e score
+  - Tipos TypeScript compartilhados em `lib/api-types.ts` e hooks SWR em `lib/api.ts`
+  - Casos de borda: usuário novo sem histórico mostra populares; sem similar suficiente mostra em alta
+
+- **Seguir série com notificações** (Feature #1 do plano `docs/Plano novas features.md`):
+  - Migration `0031_series_follows`: tabela `series_follows` com `user_id`, `series_id`, `followed_at`, `notified_until`, `last_notified_chapter_number` (PK composta)
+  - Serviço Go `internal/services/series_follows.go`: `Follow`, `Unfollow`, `IsFollowing`, `ListFollows`, `GetFollowsToNotify`, `GetFollowsToNotifyForUser`, `UpdateNotifiedUntil`
+  - Handlers HTTP: `POST /me/follows/{series_id}`, `DELETE /me/follows/{series_id}`, `GET /me/follows`, `GET /me/notifications`
+  - Frontend: botão "Seguir/Seguindo" na página da série (`FollowButton`), ícone de sino com badge na navbar (`NotificationBell` atualizado para consumir API real), página `/me/notificacoes` com lista de novos capítulos das séries seguidas, link no menu do perfil
+- **Correções e melhorias no recurso "Seguir série"**:
+  - API contract: JSON response fields agora usam camelCase (ex: `seriesId`, `coverStorageKey`, `followedAt`, `lastNotifiedChapterNumber`, `chapterNumber`, `chapterTitle`, `seriesId`, `seriesTitle`, `seriesSlug`, `createdAt`, `nextCursor`)
+  - Cover URLs: handlers retornam URLs completas via `/api/media/cover/{storageKey}` em vez de apenas storage keys
+  - Cursor pagination: migrado para usar helpers compartilhados `ParseCursor`/`EncodeCursor` (base64 + RFC3339Nano) para consistência com `reading_history`
+  - Sentinel errors: `ErrFollowUserNotFound` e `ErrFollowSeriesNotFound` mapeados para HTTP 404 (em vez de 400)
+  - Migration: `last_notified_chapter_number` agora `NOT NULL DEFAULT 0`; removido índice parcial redundante; adicionado índice composto `(user_id, notified_until, last_notified_chapter_number)` para queries de notificação
+  - Rate limiting: endpoints `/me/follows/*` e `/me/notifications` agora protegidos (60 req/min por IP)
+  - Re-follow: não reseta mais `notified_until` e `last_notified_chapter_number` (mantém progresso de notificação)
+  - Deduplicação: `GetFollowsToNotify` e `GetFollowsToNotifyForUser` compartilham lógica via helper privado `getFollowsToNotify`
+  - Tipos compartilhados: `NotificationItem`, `FollowItem`, `coverUrl`, `fetchNotifications` movidos para `lib/api-types.ts` (evita duplicação entre `api.ts` e `api.server.ts`)
+  - Conflito de nomes: tipo `Notification` renomeado para `NotificationItem` para evitar colisão com Web Notifications API global
+  - FollowButton: adicionado optimistic update para follow (requer `seriesTitle`, `seriesSlug` como props)
+  - NotificationBell: migrado para `next/image` com `sizes` adequado
+  - Página de notificações: adicionado error boundary com botão de retry
+  - Mensagens de erro: português → inglês (consistência com resto do código Go)
+- **Busca com filtros** (Feature #2 do plano `docs/Plano novas features.md`):
+  - Backend Go: `internal/services/search.go` estendido com `SearchInput` aceitando `genre`, `type`, `status`, `access`, `sort` (relevance, views, rating, updated), `cursor`, `limit`
+  - Endpoint `GET /search?q=&genre=&type=&status=&access=&sort=&cursor=&limit=` usando `search_vector` (migração 0011) + filtros SQL diretos
+  - Handler `internal/adapters/httpapi/search.go` atualizado com novos parâmetros de query e resposta enriquecida (type, status, rating, cover_url, next_cursor)
+  - Frontend Next.js: página `/search` reescrita com barra de busca + chips de filtro (gênero, tipo, status, acesso) e ordenação por dropdown (Select searchable)
+- Frontend: página `/library` migrada para usar a mesma API de busca com filtros (consistência entre `/search` e `/library`)
+- Skeleton loading aplicado nas listagens (primitivos `Skeleton` do design system)
+- **Estatísticas de leitura** (Feature #4 do plano `docs/Plano novas features.md`):
+  - Serviço Go `internal/services/reading_stats.go`: `GetStats(userID)` agregando `chapter_reads` (capítulos lidos) e `reading_progress` (séries iniciadas/concluídas), além de série favorita por rating em `series_ratings` e tempo estimado de leitura; sem nova migration (calculado sob demanda a partir das tabelas existentes)
+  - Endpoint `GET /me/reading-stats` (autenticado) retornando `chaptersRead`, `seriesCompleted`, `seriesStarted`, `minutesRead` e `favoriteSeries` em camelCase
+  - Rota registrada em `cmd/api/main.go`
+  - Frontend Next.js: hook `useReadingStats`/`fetchReadingStats` em `lib/api.ts`; seção no perfil (`/profile`) com cards "Capitulos lidos", "Series concluidas", "Tempo lido", "Serie favorita por rating", barra de progresso geral e componente `ReadingStats`
+  - Caso de borda: usuario sem historico mostra zeros e estado vazio na serie favorita
+
+- **Capítulos marcados como lidos** (Feature #3 do plano `docs/Plano novas features.md`):
+  - Backend Go: endpoint `GET /me/chapter-reads?series_id=` em `internal/adapters/httpapi/reading_history.go` retornando IDs dos capítulos lidos pelo usuário (`chapter_reads` da migração 0028)
+  - Marcação automática de capítulo como lido quando `page == page_count` no `RecordProgress` (já implementado em `internal/services/reading_history.go`)
+  - Frontend Next.js: página da série `/manga/[slug]` exibe checkmark (✓) nos capítulos lidos do usuário logado
+  - Frontend Next.js: leitor (`/manga/[slug]/capitulos/[n]`) mostra toast "Capítulo concluído" com botão "Próximo capítulo" ao terminar a última página, quando há próximo capítulo disponível
+  - Caso de borda: reler capítulo anterior não desmarca; `chapter_reads` só acumula (conforme plano de histórico)
+
+- **Tags de conteúdo** (Feature #5 do plano `docs/Plano novas features.md`):
+  - Migration `0032_content_tags`: tabelas `content_tags` (id, slug, label, description, category, color) e `series_tags` (M:N series↔tags) com índices
+  - Serviço Go `internal/services/content_tags.go`: CRUD admin (`ListContentTags`, `GetContentTag`, `CreateContentTag`, `UpdateContentTag`, `DeleteContentTag`), associação série↔tag (`AddTagToSeries`, `RemoveTagFromSeries`, `ListSeriesTags`, `GetSeriesWithTags`)
+  - Handlers HTTP: `GET/POST/PATCH/DELETE /admin/content-tags`, `POST/DELETE /admin/series/{id}/tags/{tag_id}`, `GET /admin/tags?q=` (sugestões para autocomplete)
+  - Endpoint público de busca `GET /search?tag=` integrado com filtros existentes
+  - Permissões `content_tag.view` e `content_tag.manage` no catálogo de autorização
+  - Frontend Next.js: badges de tag na página da série (`/manga/[slug]`) e nos cards (`CoverCard`), seção "Gerenciar tags" no admin (`/admin/content-tags`) com modal de criação/edição (slug, label, descrição, categoria, cor), filtro por tag na página `/search` e componente `SearchFilters`, link no menu admin "Catálogo → Tags de conteúdo"
+
+- **RSS / Webhook** (Feature #7 do plano `docs/Plano novas features.md`):
+  - Migration `0033_webhooks`: tabela `webhooks` (`id`, `url`, `secret`, `events`, `is_active`, `failure_count`, `last_failure_at`) para registro de webhooks com eventos `chapter.published` e `series.created`
+  - Serviço Go `internal/services/rss.go`: `GenerateSeriesFeed` (últimos capítulos de uma série) e `GenerateAllFeed` (últimos capítulos do site), respeitando `publication_status='published'` e `access='public'`
+  - Serviço Go `internal/services/webhook.go`: CRUD admin de webhooks, `DispatchWebhookAsync` para envio assíncrono via fila (Asynq), assinatura HMAC-SHA256 no header `X-MangaShelf-Signature`, retry automático com backoff e contagem de falhas
+  - Handlers HTTP: `GET /rss/series/{series_id}.xml` e `GET /rss/all.xml` (públicos, cache 5 min); `POST/GET/PATCH/DELETE /admin/webhooks` (permissão `settings.manage`/`settings.view`)
+  - Job assíncrono `webhook_dispatch` no worker (`cmd/worker`) para não bloquear a resposta de publicação/criação de série
+  - Integração no `PublishHandler`: dispara webhook `chapter.published` ao publicar capítulo único ou em lote
+  - Integração no `AdminHandler`: dispara webhook `series.created` ao criar nova série
+  - Frontend Next.js: link RSS na página da série (`/manga/[slug]`) e no header (feed global `/rss/all.xml`)
+  - Casos de borda: webhook com falha não falha a publicação; retry limitado (max 5 pelo Asynq); RSS filtra apenas séries/capítulos publicados e públicos
+
 - Pipeline de upload de capítulos (Go + Next.js) seguindo `docs/Plano de implementação upload de capítulos com travas de teste.md`:
   - Migrações `0015`–`0020` (auth hardening, FK de grupos, pipeline de upload, estados do worker, warning de item, `upload_state`)
   - `internal/uploadstate`: máquina de estados `ItemState`/`ChapterState` com `CanTransition`/`Transition`
@@ -49,6 +138,15 @@
 - Frontend — indicador global `GlobalUploadIndicator` no header do admin ("Upload: X enviando, Y processando" com link para a revisão)
 - Aba `admin/chapters`: ações em lote (`POST /admin/chapters/bulk` `{ids, action}` delete|publish|unpublish), filtros (acesso/conflito/ordenação), badge "Conflito", agendamento (`datetime-local` "Publicar em") e reordenação de páginas no modal de edição (↑/↓ + `PUT .../pages/order`)
 - Título automático de capítulo (`"Capítulo " + número`) e home ordenando capítulos por número (desc) antes de exibir
+- Carregamento esqueleto (skeleton loading): primitivos do design system (`Skeleton`, `SkeletonTable`, `SkeletonRows`, `SkeletonForm`) em `apps/web/app/(admin)/admin/_components/ui.tsx`; aplicado em páginas públicas (favoritos, histórico de leitura, busca) e admin (séries, revisão, configurações, usuários, VIP)
+- Paginação com cursor e infinite scroll nos admin: listagem de capítulos com parâmetros `cursor`/`limit`, `IntersectionObserver` para carregar mais ao chegar ao fim, total de itens e mensagem "Fim da lista"; mapa de séries carregado via loop de cursor; dashboard admin trata resposta paginada (`items`)
+- Merge de progresso de leitura local no login: hook `useReadingProgress` (progresso por capítulo/série em `localStorage` + `recordReadingProgress`) e `mergeLocalProgressOnLogin` na página de login, que envia o progresso local salvo quando é mais recente que o do servidor; leitor grava progresso ao navegar entre páginas
+- Reescrita da página de série (`/manga/[slug]`): cards de estatística (avaliação, visualizações, capítulos, status), integração de `FavoriteButton`, `SeriesRating` e `SeriesContinueButton`, selo "NOVO" no capítulo mais recente, `Countdown` para acesso antecipado, hero redesenhado com gradiente e badge de tipo, linha de meta com cores por status
+- Favoritos com API real: serviço `FavoriteService` (adicionar/remover/verificar/listar) e handler `GET/POST/DELETE /favorites` autenticados; botão `FavoriteButton` na página de série; página de favoritos consumindo a API real
+- Rankings e recomendações iniciais: serviço `RankingService` (`RecordView` com dedup de 30 min por usuário/IP, `Ranking` por período `daily`/`weekly`/`monthly`), rota pública `GET /ranking`, registro de views no leitor ao carregar páginas (`/chapters/{id}/pages`); Top 10 dinâmico na home baseado no ranking semanal de visualizações
+- Sistema de avaliações de séries (estrelas 1–5): serviço `RatingService` (`Rate` com upsert e atualização atômica do cache `rating_avg`/`rating_count` em `series`), handler `POST /ratings` e componente `SeriesRating`
+- Comentários de capítulos: serviço `ChapterCommentService` (criar, listar com cursor e ordenação recentes/top, editar, excluir com soft delete, toggle like via `comment_reactions`), handler de comentários e componente `ChapterComments` no leitor; respostas aninhadas (`parent_id`/`root_id`), comentários fixados, contagem de likes e respostas
+- Migrações `0025`–`0030`: `0025_series_views` (tabela `series_views` + índices), `0025_user_favorites` (tabela `user_favorites`), `0026_series_ratings` (tabela `series_ratings` e colunas de cache `rating_avg`/`rating_count` em `series`), `0027_reading_history` (tabela `reading_history`), `0028_reading_progress` (coluna `history_enabled` em `users`, tabelas `reading_progress` e `chapter_reads`), `0029_chapter_comments` (tabela `chapter_comments`; `up_reactions.sql` com `comment_reactions`), `0029_chapter_number_numeric` (coluna `number_numeric` com backfill em lotes e índice `CONCURRENTLY`, estratégia zero-downtime), `0030_admin_pagination_indexes` (índices compostos `created_at`/`id` em `series` e `chapters`)
 
 ### Atualizado
 - Worker e reaper recompilados com código atualizado (heartbeat/páginas ativos); nenhum container/volume afetado

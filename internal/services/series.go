@@ -7,31 +7,36 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/mangashelf/mangashelf/internal/ports"
 )
 
 type Series struct {
-	ID               string `json:"id"`
-	Title            string `json:"title"`
-	Slug             string `json:"slug"`
-	Synopsis         string `json:"synopsis"`
-	Type             string `json:"type"`
-	Status           string `json:"status"`
-	Demography       string `json:"demography"`
-	OriginalLanguage string `json:"original_language"`
-	ReleaseYear      *int   `json:"release_year"`
-	Access           string `json:"access"`
-	PublicationStatus string `json:"publication_status"`
-	PublishedAt      string `json:"published_at,omitempty"`
-	PublicAt         string `json:"public_at,omitempty"`
-	CoverStorageKey  string `json:"cover_storage_key,omitempty"`
-	GroupID          string `json:"group_id,omitempty"`
-	ChapterCount     int     `json:"chapter_count"`
-	RatingAvg        float64 `json:"rating_avg,omitempty"`
-	RatingCount      int     `json:"rating_count,omitempty"`
-	CreatedAt        string  `json:"created_at"`
-	UpdatedAt        string  `json:"updated_at"`
+	ID                string       `json:"id"`
+	Title             string       `json:"title"`
+	Slug              string       `json:"slug"`
+	Synopsis          string       `json:"synopsis"`
+	Type              string       `json:"type"`
+	Status            string       `json:"status"`
+	Demography        string       `json:"demography"`
+	OriginalLanguage  string       `json:"original_language"`
+	ReleaseYear       *int         `json:"release_year"`
+	Access            string       `json:"access"`
+	Genre             string       `json:"genre"`
+	PublicationStatus string       `json:"publication_status"`
+	PublishedAt       string       `json:"published_at,omitempty"`
+	PublicAt          string       `json:"public_at,omitempty"`
+	CoverStorageKey   string       `json:"cover_storage_key,omitempty"`
+	GroupID           string       `json:"group_id,omitempty"`
+	ChapterCount      int          `json:"chapter_count"`
+	RatingAvg         float64      `json:"rating_avg"`
+	RatingCount       int          `json:"rating_count"`
+	CreatedAt         string       `json:"created_at"`
+	UpdatedAt         string       `json:"updated_at"`
+	Tags              []ContentTag `json:"tags,omitempty"`
+	Genres            []Genre      `json:"genres,omitempty"`
+	IsNew             bool         `json:"is_new"`
 }
 
 type CreateSeriesInput struct {
@@ -44,47 +49,53 @@ type CreateSeriesInput struct {
 	OriginalLanguage string  `json:"original_language"`
 	ReleaseYear      *int    `json:"release_year"`
 	Access           string  `json:"access"`
+	Genre            string  `json:"genre"`
 	CoverStorageKey  string  `json:"cover_storage_key"`
 	GroupID          string  `json:"group_id"`
 	PublicAt         *string `json:"public_at"`
 }
 
 type UpdateSeriesInput struct {
-	Title            *string `json:"title,omitempty"`
-	Slug             *string `json:"slug,omitempty"`
-	Synopsis         *string `json:"synopsis,omitempty"`
-	Type             *string `json:"type,omitempty"`
-	Status           *string `json:"status,omitempty"`
-	Demography       *string `json:"demography,omitempty"`
-	OriginalLanguage *string `json:"original_language,omitempty"`
-	ReleaseYear      *int    `json:"release_year,omitempty"`
-	Access           *string `json:"access,omitempty"`
+	Title             *string `json:"title,omitempty"`
+	Slug              *string `json:"slug,omitempty"`
+	Synopsis          *string `json:"synopsis,omitempty"`
+	Type              *string `json:"type,omitempty"`
+	Status            *string `json:"status,omitempty"`
+	Demography        *string `json:"demography,omitempty"`
+	OriginalLanguage  *string `json:"original_language,omitempty"`
+	ReleaseYear       *int    `json:"release_year,omitempty"`
+	Access            *string `json:"access,omitempty"`
+	Genre             *string `json:"genre,omitempty"`
 	PublicationStatus *string `json:"publication_status,omitempty"`
-	CoverStorageKey  *string `json:"cover_storage_key,omitempty"`
-	GroupID          *string `json:"group_id,omitempty"`
-	PublicAt         *string `json:"public_at,omitempty"`
+	CoverStorageKey   *string `json:"cover_storage_key,omitempty"`
+	GroupID           *string `json:"group_id,omitempty"`
+	PublicAt          *string `json:"public_at,omitempty"`
 }
 
 type SeriesService struct {
-	db  *sql.DB
-	cache ports.Cache
-	st  ports.MultipartStorage
+	db            *sql.DB
+	cache         ports.Cache
+	st            ports.MultipartStorage
+	defaultAccess string
 }
 
-func NewSeriesService(db *sql.DB, cache ports.Cache, st ports.MultipartStorage) *SeriesService {
-	return &SeriesService{db: db, cache: cache, st: st}
+func NewSeriesService(db *sql.DB, cache ports.Cache, st ports.MultipartStorage, defaultAccess string) *SeriesService {
+	return &SeriesService{db: db, cache: cache, st: st, defaultAccess: defaultAccess}
 }
 
-const seriesSelectCols = `s.id, s.title, s.slug, s.synopsis, s.type, s.status, s.demography, s.original_language, s.release_year, s.access, s.publication_status, s.published_at, s.public_at, s.cover_storage_key, s.group_id, COALESCE(s.rating_avg, 0), COALESCE(s.rating_count, 0), (SELECT COUNT(*) FROM chapters c WHERE c.series_id = s.id AND c.state = 'published'), s.created_at, s.updated_at`
+const seriesSelectCols = `s.id, s.title, s.slug, s.synopsis, s.type, s.status, s.demography, s.original_language, s.release_year, s.access, s.genre, s.publication_status, s.published_at, s.public_at, s.cover_storage_key, s.group_id, COALESCE(s.rating_avg, 0), COALESCE(s.rating_count, 0), (SELECT COUNT(*) FROM chapters c WHERE c.series_id = s.id AND c.state = 'published'), s.created_at, s.updated_at`
 
 // scanSeries lê uma Series de uma linha do resultado da query (rows).
 func scanSeries(rows *sql.Rows) (Series, error) {
 	var st Series
-	var gid, coverKey sql.NullString
+	var gid, coverKey, genre sql.NullString
 	var pubAt, publishedAt sql.NullTime
 	var releaseYear sql.NullInt32
-	if err := rows.Scan(&st.ID, &st.Title, &st.Slug, &st.Synopsis, &st.Type, &st.Status, &st.Demography, &st.OriginalLanguage, &releaseYear, &st.Access, &st.PublicationStatus, &publishedAt, &pubAt, &coverKey, &gid, &st.RatingAvg, &st.RatingCount, &st.ChapterCount, &st.CreatedAt, &st.UpdatedAt); err != nil {
+	if err := rows.Scan(&st.ID, &st.Title, &st.Slug, &st.Synopsis, &st.Type, &st.Status, &st.Demography, &st.OriginalLanguage, &releaseYear, &st.Access, &genre, &st.PublicationStatus, &publishedAt, &pubAt, &coverKey, &gid, &st.RatingAvg, &st.RatingCount, &st.ChapterCount, &st.CreatedAt, &st.UpdatedAt); err != nil {
 		return Series{}, err
+	}
+	if genre.Valid {
+		st.Genre = genre.String
 	}
 	if releaseYear.Valid {
 		v := int(releaseYear.Int32)
@@ -101,6 +112,10 @@ func scanSeries(rows *sql.Rows) (Series, error) {
 	}
 	if gid.Valid {
 		st.GroupID = gid.String
+	}
+	// Compute IsNew: series created in last 14 days
+	if t, err := time.Parse(time.RFC3339, st.CreatedAt); err == nil {
+		st.IsNew = time.Since(t) <= 14*24*time.Hour
 	}
 	return st, nil
 }
@@ -108,12 +123,15 @@ func scanSeries(rows *sql.Rows) (Series, error) {
 // scanSeriesRow lê uma Series de um QueryRow (usa Scan diretamente).
 func scanSeriesRow(row *sql.Row) (Series, error) {
 	var st Series
-	var gid, coverKey sql.NullString
+	var gid, coverKey, genre sql.NullString
 	var pubAt, publishedAt sql.NullTime
 	var releaseYear sql.NullInt32
-	err := row.Scan(&st.ID, &st.Title, &st.Slug, &st.Synopsis, &st.Type, &st.Status, &st.Demography, &st.OriginalLanguage, &releaseYear, &st.Access, &st.PublicationStatus, &publishedAt, &pubAt, &coverKey, &gid, &st.RatingAvg, &st.RatingCount, &st.ChapterCount, &st.CreatedAt, &st.UpdatedAt)
+	err := row.Scan(&st.ID, &st.Title, &st.Slug, &st.Synopsis, &st.Type, &st.Status, &st.Demography, &st.OriginalLanguage, &releaseYear, &st.Access, &genre, &st.PublicationStatus, &publishedAt, &pubAt, &coverKey, &gid, &st.RatingAvg, &st.RatingCount, &st.ChapterCount, &st.CreatedAt, &st.UpdatedAt)
 	if err != nil {
 		return Series{}, err
+	}
+	if genre.Valid {
+		st.Genre = genre.String
 	}
 	if releaseYear.Valid {
 		v := int(releaseYear.Int32)
@@ -130,6 +148,10 @@ func scanSeriesRow(row *sql.Row) (Series, error) {
 	}
 	if gid.Valid {
 		st.GroupID = gid.String
+	}
+	// Compute IsNew: series created in last 14 days
+	if t, err := time.Parse(time.RFC3339, st.CreatedAt); err == nil {
+		st.IsNew = time.Since(t) <= 14*24*time.Hour
 	}
 	return st, nil
 }
@@ -154,7 +176,10 @@ func (s *SeriesService) Create(ctx context.Context, in CreateSeriesInput) (Serie
 		in.OriginalLanguage = "ja"
 	}
 	if in.Access == "" {
-		in.Access = "public"
+		in.Access = s.defaultAccess
+		if in.Access == "" {
+			in.Access = "public"
+		}
 	}
 	var gid any
 	if in.GroupID != "" {
@@ -186,11 +211,11 @@ func (s *SeriesService) Create(ctx context.Context, in CreateSeriesInput) (Serie
 	}
 	var id string
 	err := s.db.QueryRowContext(ctx,
-		`INSERT INTO series (title, slug, synopsis, type, status, demography, original_language, release_year, access, cover_storage_key, group_id, public_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-		 RETURNING id, title, slug, synopsis, type, status, demography, original_language, release_year, access, publication_status, published_at, public_at, cover_storage_key, group_id, created_at, updated_at`,
-		in.Title, in.Slug, in.Synopsis, in.Type, in.Status, in.Demography, in.OriginalLanguage, in.ReleaseYear, in.Access, coverKey, gid, pubAt,
-	).Scan(&id, &in.Title, &in.Slug, &in.Synopsis, &in.Type, &in.Status, &in.Demography, &in.OriginalLanguage, &in.ReleaseYear, &in.Access, new(string), new(sql.NullTime), new(sql.NullTime), &coverKey, &gid, new(string), new(string))
+		`INSERT INTO series (title, slug, synopsis, type, status, demography, original_language, release_year, access, genre, cover_storage_key, group_id, public_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+		 RETURNING id, title, slug, synopsis, type, status, demography, original_language, release_year, access, genre, publication_status, published_at, public_at, cover_storage_key, group_id, created_at, updated_at`,
+		in.Title, in.Slug, in.Synopsis, in.Type, in.Status, in.Demography, in.OriginalLanguage, in.ReleaseYear, in.Access, in.Genre, coverKey, gid, pubAt,
+	).Scan(&id, &in.Title, &in.Slug, &in.Synopsis, &in.Type, &in.Status, &in.Demography, &in.OriginalLanguage, &in.ReleaseYear, &in.Access, &in.Genre, new(string), new(sql.NullTime), new(sql.NullTime), &coverKey, &gid, new(string), new(string))
 	if err != nil {
 		return Series{}, err
 	}
@@ -235,6 +260,20 @@ func (s *SeriesService) List(ctx context.Context, publicOnly bool) ([]Series, er
 		}
 		out = append(out, st)
 	}
+	// Carregar tags para cada série
+	for i := range out {
+		tags, err := s.loadSeriesTags(ctx, out[i].ID)
+		if err == nil {
+			out[i].Tags = tags
+		}
+	}
+	// Carregar generos para cada série
+	for i := range out {
+		genres, err := s.loadSeriesGenres(ctx, out[i].ID)
+		if err == nil {
+			out[i].Genres = genres
+		}
+	}
 	return out, rows.Err()
 }
 
@@ -262,6 +301,20 @@ func (s *SeriesService) GetByIDs(ctx context.Context, ids []string) ([]Series, e
 		}
 		out = append(out, st)
 	}
+	// Carregar tags para cada série
+	for i := range out {
+		tags, err := s.loadSeriesTags(ctx, out[i].ID)
+		if err == nil {
+			out[i].Tags = tags
+		}
+	}
+	// Carregar generos para cada série
+	for i := range out {
+		genres, err := s.loadSeriesGenres(ctx, out[i].ID)
+		if err == nil {
+			out[i].Genres = genres
+		}
+	}
 	return out, rows.Err()
 }
 
@@ -270,7 +323,19 @@ func (s *SeriesService) Get(ctx context.Context, id string) (Series, error) {
 		`SELECT `+seriesSelectCols+` FROM series s WHERE s.id=$1`,
 		id,
 	)
-	return scanSeriesRow(row)
+	st, err := scanSeriesRow(row)
+	if err != nil {
+		return st, err
+	}
+	tags, err := s.loadSeriesTags(ctx, st.ID)
+	if err == nil {
+		st.Tags = tags
+	}
+	genres, err := s.loadSeriesGenres(ctx, st.ID)
+	if err == nil {
+		st.Genres = genres
+	}
+	return st, nil
 }
 
 func (s *SeriesService) GetBySlug(ctx context.Context, slug string) (Series, error) {
@@ -278,7 +343,78 @@ func (s *SeriesService) GetBySlug(ctx context.Context, slug string) (Series, err
 		`SELECT `+seriesSelectCols+` FROM series s WHERE s.slug=$1`,
 		slug,
 	)
-	return scanSeriesRow(row)
+	st, err := scanSeriesRow(row)
+	if err != nil {
+		return st, err
+	}
+	// Carregar tags
+	tags, err := s.loadSeriesTags(ctx, st.ID)
+	if err == nil {
+		st.Tags = tags
+	}
+	// Carregar generos
+	genres, err := s.loadSeriesGenres(ctx, st.ID)
+	if err == nil {
+		st.Genres = genres
+	}
+	return st, nil
+}
+
+// loadSeriesTags carrega as tags associadas a uma série.
+func (s *SeriesService) loadSeriesTags(ctx context.Context, seriesID string) ([]ContentTag, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT ct.id, ct.slug, ct.label, ct.description, ct.category, ct.color, ct.created_at, ct.updated_at
+		FROM series_tags st
+		JOIN content_tags ct ON ct.id = st.tag_id
+		WHERE st.series_id = $1
+		ORDER BY ct.label
+	`, seriesID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var tags []ContentTag
+	for rows.Next() {
+		var t ContentTag
+		var desc sql.NullString
+		if err := rows.Scan(&t.ID, &t.Slug, &t.Label, &desc, &t.Category, &t.Color, &t.CreatedAt, &t.UpdatedAt); err != nil {
+			return nil, err
+		}
+		if desc.Valid {
+			t.Description = desc.String
+		}
+		tags = append(tags, t)
+	}
+	return tags, nil
+}
+
+// loadSeriesGenres carrega os generos associados a uma serie.
+func (s *SeriesService) loadSeriesGenres(ctx context.Context, seriesID string) ([]Genre, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT g.id, g.slug, g.label, g.color, g.created_at, g.updated_at
+		FROM series_genres sg
+		JOIN genres g ON g.id = sg.genre_id
+		WHERE sg.series_id = $1
+		ORDER BY g.label
+	`, seriesID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var genres []Genre
+	for rows.Next() {
+		var g Genre
+		if err := rows.Scan(&g.ID, &g.Slug, &g.Label, &g.Color, &g.CreatedAt, &g.UpdatedAt); err != nil {
+			return nil, err
+		}
+		genres = append(genres, g)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return genres, nil
 }
 
 func (s *SeriesService) Update(ctx context.Context, id string, in UpdateSeriesInput) (Series, error) {
@@ -313,6 +449,9 @@ func (s *SeriesService) Update(ctx context.Context, id string, in UpdateSeriesIn
 	if in.Access != nil {
 		st.Access = *in.Access
 	}
+	if in.Genre != nil {
+		st.Genre = *in.Genre
+	}
 	if in.PublicationStatus != nil {
 		st.PublicationStatus = *in.PublicationStatus
 	}
@@ -342,8 +481,8 @@ func (s *SeriesService) Update(ctx context.Context, id string, in UpdateSeriesIn
 		pubAt = st.PublicAt
 	}
 	_, err = s.db.ExecContext(ctx,
-		`UPDATE series SET title=$1, slug=$2, synopsis=$3, type=$4, status=$5, demography=$6, original_language=$7, release_year=$8, access=$9, publication_status=$10, cover_storage_key=$11, group_id=$12, public_at=$13, updated_at=now() WHERE id=$14`,
-		st.Title, st.Slug, st.Synopsis, st.Type, st.Status, st.Demography, st.OriginalLanguage, st.ReleaseYear, st.Access, st.PublicationStatus, coverKey, gid, pubAt, id)
+		`UPDATE series SET title=$1, slug=$2, synopsis=$3, type=$4, status=$5, demography=$6, original_language=$7, release_year=$8, access=$9, genre=$10, publication_status=$11, cover_storage_key=$12, group_id=$13, public_at=$14, updated_at=now() WHERE id=$15`,
+		st.Title, st.Slug, st.Synopsis, st.Type, st.Status, st.Demography, st.OriginalLanguage, st.ReleaseYear, st.Access, st.Genre, st.PublicationStatus, coverKey, gid, pubAt, id)
 	return st, err
 }
 
@@ -379,30 +518,42 @@ func (s *SeriesService) invalidateCache(ctx context.Context, id string) {
 }
 
 var _ = ports.User{}
-func (s *SeriesService) ListFiltered(ctx context.Context, publicOnly bool, q, typ, status, access string, limit, offset int) ([]Series, int, error) {
+
+func (s *SeriesService) ListFiltered(ctx context.Context, publicOnly bool, q, typ, status, access string, limit, offset int, includeAdult bool) ([]Series, int, error) {
 	base := ` FROM series s WHERE 1=1`
 	args := []any{}
 	n := 1
 	if publicOnly {
 		base += " AND publication_status=$" + strconv.Itoa(n)
-		args = append(args, "published"); n++
+		args = append(args, "published")
+		n++
 	}
 	if q != "" {
 		base += " AND s.title ILIKE $" + strconv.Itoa(n)
-		args = append(args, "%"+q+"%"); n++
+		args = append(args, "%"+q+"%")
+		n++
 	}
 	if typ != "" {
 		base += " AND s.type=$" + strconv.Itoa(n)
-		args = append(args, typ); n++
+		args = append(args, typ)
+		n++
 	}
 	if status != "" {
 		base += " AND s.status=$" + strconv.Itoa(n)
-		args = append(args, status); n++
+		args = append(args, status)
+		n++
 	}
 	if access != "" {
 		base += " AND s.access=$" + strconv.Itoa(n)
-		args = append(args, access); n++
+		args = append(args, access)
+		n++
 	}
+
+	// Ocultar conteúdo +18 quando include_adult = false
+	if !includeAdult {
+		base += " AND NOT EXISTS (SELECT 1 FROM series_tags st JOIN content_tags ct ON ct.id = st.tag_id WHERE st.series_id = s.id AND ct.category = 'content_warning' AND ct.slug IN ('18', '+18'))"
+	}
+
 	var total int
 	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*)"+base, args...).Scan(&total); err != nil {
 		return nil, 0, err
@@ -422,5 +573,73 @@ func (s *SeriesService) ListFiltered(ctx context.Context, publicOnly bool, q, ty
 		}
 		out = append(out, st)
 	}
+	// Carregar tags para cada série
+	for i := range out {
+		tags, err := s.loadSeriesTags(ctx, out[i].ID)
+		if err == nil {
+			out[i].Tags = tags
+		}
+	}
+	// Carregar generos para cada série
+	for i := range out {
+		genres, err := s.loadSeriesGenres(ctx, out[i].ID)
+		if err == nil {
+			out[i].Genres = genres
+		}
+	}
 	return out, total, rows.Err()
+}
+
+// ListDistinctTypes retorna os valores distintos de type presentes nas séries.
+func (s *SeriesService) ListDistinctTypes(ctx context.Context) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT type FROM series WHERE type IS NOT NULL AND type <> '' ORDER BY type`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var v string
+		if err := rows.Scan(&v); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+// ListDistinctStatuses retorna os valores distintos de status presentes nas séries.
+func (s *SeriesService) ListDistinctStatuses(ctx context.Context) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT status FROM series WHERE status IS NOT NULL AND status <> '' ORDER BY status`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var v string
+		if err := rows.Scan(&v); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+// ListDistinctAccesses retorna os valores distintos de access presentes nas séries.
+func (s *SeriesService) ListDistinctAccesses(ctx context.Context) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT access FROM series WHERE access IS NOT NULL AND access <> '' ORDER BY access`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var v string
+		if err := rows.Scan(&v); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
 }

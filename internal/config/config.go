@@ -9,59 +9,62 @@ import (
 )
 
 type Config struct {
-	Env                 string
-	Port                string
-	DatabaseURL         string
-	DataDir             string
-	StorageDriver       string
-	SearchDriver        string
-	ImagePipeline       string
-	CacheDriver         string
-	AuthDriver          string
-	SessionSecret       string
-	VIPURLTTLMin        int
-	S3Endpoint          string
-	S3Region            string
-	S3Bucket            string
-	S3AccessKey         string
-	S3SecretKey         string
-	S3ForcePathStyle    bool
-	S3PublicBaseURL     string
-	StagingPrefix       string
-	StagingTTL          time.Duration
-	EnableWorker        bool
+	Env              string
+	Port             string
+	DatabaseURL      string
+	DataDir          string
+	StorageDriver    string
+	SearchDriver     string
+	ImagePipeline    string
+	CacheDriver      string
+	AuthDriver       string
+	PaymentsDriver           string
+	MercadoPagoAccessToken  string
+	AsaasApiKey            string
+	SessionSecret    string
+	VIPURLTTLMin     int
+	S3Endpoint       string
+	S3Region         string
+	S3Bucket         string
+	S3AccessKey      string
+	S3SecretKey      string
+	S3ForcePathStyle bool
+	S3PublicBaseURL  string
+	StagingPrefix    string
+	StagingTTL       time.Duration
+	EnableWorker     bool
 	// UploadPipelineEnabled liga o novo fluxo de upload (Etapa 10, flag de reversao).
 	// Quando false, a API nao enfileira novos jobs (responde 503 nas rotas de escrita
 	// de /admin/batches) e o worker pausa o consumo, sem perder dados ja persistidos.
-	UploadPipelineEnabled bool
-	ImgproxyBaseURL     string
-	ImgproxyKey         string
-	ImgproxySalt        string
-	MeilisearchURL      string
-	MeilisearchAPIKey   string
-	PUBLICURL           string
-	CookieSecure        string
-	AllowInsecureHTTP   bool
-	SessionAbsoluteTTL  time.Duration
-	SessionIdleTTL      time.Duration
-	MaxSessionsPerUser  int
-	TrustedProxies      []string
-	ClientIPHeader      string
-	APIInternalURL     string
-	APIPublicBaseURL   string
-	SetupTokenTTL      time.Duration
-	BootstrapOwnerEmail string
+	UploadPipelineEnabled  bool
+	ImgproxyBaseURL        string
+	ImgproxyKey            string
+	ImgproxySalt           string
+	MeilisearchURL         string
+	MeilisearchAPIKey      string
+	PUBLICURL              string
+	CookieSecure           string
+	AllowInsecureHTTP      bool
+	SessionAbsoluteTTL     time.Duration
+	SessionIdleTTL         time.Duration
+	MaxSessionsPerUser     int
+	TrustedProxies         []string
+	ClientIPHeader         string
+	APIInternalURL         string
+	APIPublicBaseURL       string
+	SetupTokenTTL          time.Duration
+	BootstrapOwnerEmail    string
 	BootstrapOwnerPassword string
-	AuthHMACKey         string
+	AuthHMACKey            string
 	// OIDC / OAuth2 providers
 	OIDCGoogleClientID     string
 	OIDCGoogleClientSecret string
 	OIDCGitHubClientID     string
 	OIDCGitHubClientSecret string
-	ReadTimeout     time.Duration
-	WriteTimeout    time.Duration
-	IdleTimeout     time.Duration
-	AutoMigrate       bool
+	ReadTimeout            time.Duration
+	WriteTimeout           time.Duration
+	IdleTimeout            time.Duration
+	AutoMigrate            bool
 }
 
 var required = []string{
@@ -73,56 +76,59 @@ var required = []string{
 func build() *Config {
 	loadDotEnv()
 	cfg := &Config{
-		Env:            getenv("APP_ENV", "development"),
-		Port:           getenv("PORT", "8080"),
-		DatabaseURL:    getenv("DATABASE_URL", ""),
-		DataDir:        getenv("DATA_DIR", "./data"),
-		StorageDriver:  getenv("STORAGE_DRIVER", "s3"),
-		SearchDriver:   getenv("SEARCH_DRIVER", "postgres"),
-		ImagePipeline:  getenv("IMAGE_PIPELINE", "imgproxy"),
-		CacheDriver:    getenv("CACHE_DRIVER", "memory"),
-		AuthDriver:     getenv("AUTH_DRIVER", "builtin"),
-		SessionSecret:  getenv("SESSION_SECRET", ""),
-		VIPURLTTLMin:   mustAtoi(getenv("VIP_URL_TTL_MIN", "10")),
-		S3Endpoint:     getenv("S3_ENDPOINT", ""),
-		S3Region:       getenv("S3_REGION", "auto"),
-		S3Bucket:       getenv("S3_BUCKET", ""),
-		S3AccessKey:    getenv("S3_ACCESS_KEY", ""),
-		S3SecretKey:    getenv("S3_SECRET_KEY", ""),
-		S3ForcePathStyle: getenv("S3_FORCE_PATH_STYLE", "true") == "true",
-		S3PublicBaseURL:  getenv("S3_PUBLIC_BASE_URL", ""),
-		StagingPrefix:    getenv("STAGING_PREFIX", "staging/"),
-		StagingTTL:       mustDuration(getenv("STAGING_TTL", "72h")),
-		EnableWorker:     getenv("ENABLE_WORKER", "false") == "true" || getenv("ENABLE_WORKER", "") == "1",
-		UploadPipelineEnabled: getenv("UPLOAD_PIPELINE_ENABLED", "true") == "true" || getenv("UPLOAD_PIPELINE_ENABLED", "") == "1",
-		ImgproxyBaseURL:  getenv("IMGPROXY_BASE_URL", ""),
-		ImgproxyKey:      getenv("IMGPROXY_KEY", ""),
-		ImgproxySalt:     getenv("IMGPROXY_SALT", ""),
-		MeilisearchURL:   getenv("MEILISEARCH_URL", ""),
-		MeilisearchAPIKey:getenv("MEILISEARCH_API_KEY", ""),
-		PUBLICURL:           getenv("PUBLIC_URL", ""),
-		CookieSecure:        getenv("COOKIE_SECURE", "auto"),
-		AllowInsecureHTTP:   getenv("ALLOW_INSECURE_HTTP", "false") == "true",
-		SessionAbsoluteTTL:  mustDuration(getenv("SESSION_ABSOLUTE_TTL", "720h")),
-		SessionIdleTTL:      mustDuration(getenv("SESSION_IDLE_TTL", "168h")),
-		MaxSessionsPerUser:  mustAtoi(getenv("MAX_SESSIONS_PER_USER", "10")),
-		TrustedProxies:      splitEnv("TRUSTED_PROXIES", "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.0/8,::1/128,fc00::/7"),
-		ClientIPHeader:      getenv("CLIENT_IP_HEADER", "X-Forwarded-For"),
-		APIInternalURL:      getenv("API_INTERNAL_URL", "http://api:8080"),
-		APIPublicBaseURL:    getenv("API_PUBLIC_BASE_URL", "http://localhost:8080"),
-		SetupTokenTTL:       mustDuration(getenv("SETUP_TOKEN_TTL", "24h")),
-		BootstrapOwnerEmail: getenv("BOOTSTRAP_OWNER_EMAIL", ""),
+		Env:                    getenv("APP_ENV", "development"),
+		Port:                   getenv("PORT", "8080"),
+		DatabaseURL:            getenv("DATABASE_URL", ""),
+		DataDir:                getenv("DATA_DIR", "./data"),
+		StorageDriver:          getenv("STORAGE_DRIVER", "s3"),
+		SearchDriver:           getenv("SEARCH_DRIVER", "postgres"),
+		ImagePipeline:          getenv("IMAGE_PIPELINE", "imgproxy"),
+		CacheDriver:            getenv("CACHE_DRIVER", "memory"),
+		AuthDriver:             getenv("AUTH_DRIVER", "builtin"),
+		PaymentsDriver:         getenv("PAYMENTS_DRIVER", "none"),
+		MercadoPagoAccessToken: getenv("MERCADOPAGO_ACCESS_TOKEN", ""),
+		AsaasApiKey:            getenv("ASAAS_API_KEY", ""),
+		SessionSecret:       getenv("SESSION_SECRET", ""),
+		VIPURLTTLMin:           mustAtoi(getenv("VIP_URL_TTL_MIN", "10")),
+		S3Endpoint:             getenv("S3_ENDPOINT", ""),
+		S3Region:               getenv("S3_REGION", "auto"),
+		S3Bucket:               getenv("S3_BUCKET", ""),
+		S3AccessKey:            getenv("S3_ACCESS_KEY", ""),
+		S3SecretKey:            getenv("S3_SECRET_KEY", ""),
+		S3ForcePathStyle:       getenv("S3_FORCE_PATH_STYLE", "true") == "true",
+		S3PublicBaseURL:        getenv("S3_PUBLIC_BASE_URL", ""),
+		StagingPrefix:          getenv("STAGING_PREFIX", "staging/"),
+		StagingTTL:             mustDuration(getenv("STAGING_TTL", "72h")),
+		EnableWorker:           getenv("ENABLE_WORKER", "false") == "true" || getenv("ENABLE_WORKER", "") == "1",
+		UploadPipelineEnabled:  getenv("UPLOAD_PIPELINE_ENABLED", "true") == "true" || getenv("UPLOAD_PIPELINE_ENABLED", "") == "1",
+		ImgproxyBaseURL:        getenv("IMGPROXY_BASE_URL", ""),
+		ImgproxyKey:            getenv("IMGPROXY_KEY", ""),
+		ImgproxySalt:           getenv("IMGPROXY_SALT", ""),
+		MeilisearchURL:         getenv("MEILISEARCH_URL", ""),
+		MeilisearchAPIKey:      getenv("MEILISEARCH_API_KEY", ""),
+		PUBLICURL:              getenv("PUBLIC_URL", ""),
+		CookieSecure:           getenv("COOKIE_SECURE", "auto"),
+		AllowInsecureHTTP:      getenv("ALLOW_INSECURE_HTTP", "false") == "true",
+		SessionAbsoluteTTL:     mustDuration(getenv("SESSION_ABSOLUTE_TTL", "720h")),
+		SessionIdleTTL:         mustDuration(getenv("SESSION_IDLE_TTL", "168h")),
+		MaxSessionsPerUser:     mustAtoi(getenv("MAX_SESSIONS_PER_USER", "10")),
+		TrustedProxies:         splitEnv("TRUSTED_PROXIES", "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.0/8,::1/128,fc00::/7"),
+		ClientIPHeader:         getenv("CLIENT_IP_HEADER", "X-Forwarded-For"),
+		APIInternalURL:         getenv("API_INTERNAL_URL", "http://api:8080"),
+		APIPublicBaseURL:       getenv("API_PUBLIC_BASE_URL", "http://localhost:8080"),
+		SetupTokenTTL:          mustDuration(getenv("SETUP_TOKEN_TTL", "24h")),
+		BootstrapOwnerEmail:    getenv("BOOTSTRAP_OWNER_EMAIL", ""),
 		BootstrapOwnerPassword: getenv("BOOTSTRAP_OWNER_PASSWORD", ""),
-		AuthHMACKey:         getenv("AUTH_HMAC_KEY", ""),
+		AuthHMACKey:            getenv("AUTH_HMAC_KEY", ""),
 		// OIDC / OAuth2 providers
 		OIDCGoogleClientID:     getenv("OIDC_GOOGLE_CLIENT_ID", ""),
 		OIDCGoogleClientSecret: getenv("OIDC_GOOGLE_CLIENT_SECRET", ""),
 		OIDCGitHubClientID:     getenv("OIDC_GITHUB_CLIENT_ID", ""),
 		OIDCGitHubClientSecret: getenv("OIDC_GITHUB_CLIENT_SECRET", ""),
-		ReadTimeout:  15 * time.Second,
-		WriteTimeout: 15 * time.Second,
-		IdleTimeout:  60 * time.Second,
-		AutoMigrate:  getenv("AUTO_MIGRATE", "true") == "true",
+		ReadTimeout:            15 * time.Second,
+		WriteTimeout:           15 * time.Second,
+		IdleTimeout:            60 * time.Second,
+		AutoMigrate:            getenv("AUTO_MIGRATE", "true") == "true",
 	}
 	return cfg
 }
@@ -200,11 +206,11 @@ func (c *Config) validate() error {
 		}
 	}
 	validDrivers := map[string][]string{
-		"SEARCH_DRIVER":    {"postgres", "meilisearch"},
-		"IMAGE_PIPELINE":   {"imgproxy", "static"},
-		"STORAGE_DRIVER":   {"local", "s3"},
-		"CACHE_DRIVER":     {"memory", "redis"},
-		"AUTH_DRIVER":      {"builtin", "oidc"},
+		"SEARCH_DRIVER":  {"postgres", "meilisearch"},
+		"IMAGE_PIPELINE": {"imgproxy", "static"},
+		"STORAGE_DRIVER": {"local", "s3"},
+		"CACHE_DRIVER":   {"memory", "redis"},
+		"AUTH_DRIVER":    {"builtin", "oidc"},
 	}
 	for k, allowed := range validDrivers {
 		v := os.Getenv(k)

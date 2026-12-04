@@ -75,7 +75,7 @@ export default function HistoricoPage() {
           <div className="flex gap-4 overflow-x-auto pb-2 snap-x snap-mandatory">
             {Array.from({ length: 5 }).map((_, i) => (
               <div key={i} className="bg-card border border-border rounded-xl overflow-hidden flex flex-col shrink-0 w-44 sm:w-52 snap-start">
-                <div className="relative aspect-[3/4] bg-secondary animate-pulse" />
+                <div className="relative aspect-cover bg-secondary animate-pulse" />
                 <div className="p-3 flex-1 flex flex-col gap-2">
                   <div className="h-4 w-3/4 bg-secondary animate-pulse rounded" />
                   <div className="h-3 w-full bg-secondary animate-pulse rounded" />
@@ -102,7 +102,7 @@ export default function HistoricoPage() {
                 return (
                   <div key={h.series_id} className="bg-card border border-border rounded-xl overflow-hidden flex flex-col shrink-0 w-44 sm:w-52 snap-start">
                     <Link href={`/manga/${h.series_slug}/capitulos/${h.last_chapter.number}`} className="block">
-                      <div className="relative aspect-[3/4] bg-secondary">
+                      <div className="relative aspect-cover bg-secondary">
                         {cover ? <Image src={cover} alt={h.series_title} fill sizes="208px" className="object-cover" /> : null}
                       </div>
                     </Link>

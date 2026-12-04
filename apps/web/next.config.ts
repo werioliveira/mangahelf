@@ -61,6 +61,10 @@ const nextConfig: NextConfig = {
         destination: "http://localhost:8080/:path*",
       },
       {
+        source: "/rss/:path*",
+        destination: "http://localhost:8080/rss/:path*",
+      },
+      {
         source: "/setup",
         destination: "http://localhost:8080/setup",
       },

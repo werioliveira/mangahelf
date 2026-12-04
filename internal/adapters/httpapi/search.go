@@ -5,39 +5,77 @@ import (
 	"net/http"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/mangashelf/mangashelf/internal/authz"
 	"github.com/mangashelf/mangashelf/internal/services"
 )
 
 type SearchHandler struct {
-	searchSvc *services.SearchService
-	seriesSvc *services.SeriesService
+	searchSvc    *services.SearchService
+	seriesSvc    *services.SeriesService
+	imgproxyBase string
 }
 
-func NewSearchHandler(searchSvc *services.SearchService, seriesSvc *services.SeriesService) *SearchHandler {
-	return &SearchHandler{searchSvc: searchSvc, seriesSvc: seriesSvc}
+func NewSearchHandler(searchSvc *services.SearchService, seriesSvc *services.SeriesService, imgproxyBase string) *SearchHandler {
+	return &SearchHandler{
+		searchSvc:    searchSvc,
+		seriesSvc:    seriesSvc,
+		imgproxyBase: imgproxyBase,
+	}
+}
+
+// Search é o handler HTTP para GET /search (exportado para uso com middleware customizado)
+func (h *SearchHandler) Search(w http.ResponseWriter, r *http.Request) {
+	h.search(w, r)
 }
 
 func (h *SearchHandler) RegisterRoutes(r *authz.Router) {
-	r.HandlePolicy(http.MethodGet, "/search", authz.Public(), h.search)
+	r.HandlePolicy(http.MethodGet, "/search", authz.Public(), h.Search)
 }
 
 type searchSeriesResult struct {
-	ID          string  `json:"id"`
-	Title       string  `json:"title"`
-	Slug        string  `json:"slug"`
-	Synopsis    string  `json:"synopsis"`
-	Access      string  `json:"access"`
-	GroupID     *string `json:"group_id"`
-	Rank        int     `json:"rank"`
-	Chapters    int     `json:"chapters"`
+	ID          string       `json:"id"`
+	Title       string       `json:"title"`
+	Slug        string       `json:"slug"`
+	Synopsis    string       `json:"synopsis"`
+	Access      string       `json:"access"`
+	GroupID     *string      `json:"group_id"`
+	Rank        int          `json:"rank"`
+	Chapters    int          `json:"chapters"`
+	Type        string       `json:"type"`
+	Status      string       `json:"status"`
+	Rating      float64      `json:"rating"`
+	CoverURL    string       `json:"cover_url"`
+	Tags        []services.ContentTag `json:"tags,omitempty"`
+}
+
+// Valores permitidos para filtros (allowlist)
+var (
+	allowedTypes   = map[string]bool{"manga": true, "manhwa": true, "manhua": true}
+	allowedStatus  = map[string]bool{"ongoing": true, "completed": true, "hiatus": true, "cancelled": true}
+	allowedAccess  = map[string]bool{"public": true, "vip_only": true, "early_access": true}
+	allowedSort    = map[string]bool{"relevance": true, "views": true, "rating": true, "updated": true}
+	// Gêneros válidos (demography values) - pode expandir conforme necessário
+	allowedGenres = map[string]bool{
+		"shounen": true, "shoujo": true, "seinen": true, "josei": true,
+		"kodomo": true, "unspecified": true,
+	}
+)
+
+func validateFilter(key, value string, allowed map[string]bool) bool {
+	if value == "" {
+		return true // vazio = não filtrar
+	}
+	_, ok := allowed[strings.ToLower(value)]
+	return ok
 }
 
 func (h *SearchHandler) search(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query().Get("q")
-	if q == "" {
-		http.Error(w, "query 'q' é obrigatória", http.StatusBadRequest)
+	// Se query vazia, permitir busca apenas com filtros (retorna populares)
+	if q == "" && r.URL.Query().Get("genre") == "" && r.URL.Query().Get("content_genre") == "" && r.URL.Query().Get("type") == "" && r.URL.Query().Get("status") == "" && r.URL.Query().Get("access") == "" && r.URL.Query().Get("sort") == "" {
+		http.Error(w, "query 'q' ou pelo menos um filtro é obrigatório", http.StatusBadRequest)
 		return
 	}
 
@@ -54,12 +92,66 @@ func (h *SearchHandler) search(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	publicOnly := r.URL.Query().Get("public_only") == "true"
+	genre := r.URL.Query().Get("genre")         // demography
+	contentGenre := r.URL.Query().Get("content_genre") // content genre (series.genre)
+	typ := r.URL.Query().Get("type")
+	status := r.URL.Query().Get("status")
+	access := r.URL.Query().Get("access")
+	sortBy := r.URL.Query().Get("sort")
+	cursor := r.URL.Query().Get("cursor")
+	tag := r.URL.Query().Get("tag")
+	genreSlugs := r.URL.Query().Get("genre_slugs")
+
+	// Ler preferência de conteúdo adulto do cookie (default: false = ocultar +18)
+	includeAdult := false
+	if c, err := r.Cookie("include_adult"); err == nil && c.Value == "true" {
+		includeAdult = true
+	}
+
+	// Validar filtros (allowlist)
+	if !validateFilter("genre", genre, allowedGenres) {
+		http.Error(w, "gênero inválido", http.StatusBadRequest)
+		return
+	}
+	if !validateFilter("type", typ, allowedTypes) {
+		http.Error(w, "tipo inválido", http.StatusBadRequest)
+		return
+	}
+	if !validateFilter("status", status, allowedStatus) {
+		http.Error(w, "status inválido", http.StatusBadRequest)
+		return
+	}
+	if !validateFilter("access", access, allowedAccess) {
+		http.Error(w, "acesso inválido", http.StatusBadRequest)
+		return
+	}
+	if !validateFilter("sort", sortBy, allowedSort) {
+		http.Error(w, "ordenação inválida", http.StatusBadRequest)
+		return
+	}
+	// Tag não tem allowlist fixa, validar formato slug se fornecido
+	if tag != "" {
+		if !isValidSlug(tag) {
+			http.Error(w, "tag inválida", http.StatusBadRequest)
+			return
+		}
+	}
 
 	result, err := h.searchSvc.Search(r.Context(), services.SearchInput{
-		Query:       q,
-		Limit:       limit,
-		Offset:      offset,
-		PublicOnly:  publicOnly,
+		Query:        q,
+		Limit:        limit,
+		Offset:       offset,
+		PublicOnly:   publicOnly,
+		Genre:        genre,
+		ContentGenre: contentGenre,
+		GenreSlugs:   genreSlugs,
+		Type:         typ,
+		Status:       status,
+		Access:       access,
+		Sort:         sortBy,
+		Cursor:       cursor,
+		Tag:          tag,
+		IncludeAdult: includeAdult,
 	})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -77,6 +169,9 @@ func (h *SearchHandler) search(w http.ResponseWriter, r *http.Request) {
 		byID[st.ID] = st
 	}
 
+	// Filtrar por acesso solicitado (se não informou, mostra todas as séries publicadas)
+	accessFilter := access
+
 	ordered := make([]searchSeriesResult, 0, len(result.IDs))
 	total := 0
 	for _, id := range result.IDs {
@@ -84,11 +179,18 @@ func (h *SearchHandler) search(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			continue
 		}
-		// Endpoint público: expõe apenas séries públicas e publicadas.
-		if st.Access != "public" || st.PublicationStatus != "published" {
+		// Respeita o filtro de acesso solicitado (vazio = mostra todos os acessos)
+		if accessFilter != "" && st.Access != accessFilter {
+			continue
+		}
+		if st.PublicationStatus != "published" {
 			continue
 		}
 		total++
+		coverURL := ""
+		if st.CoverStorageKey != "" && h.imgproxyBase != "" {
+			coverURL = h.imgproxyBase + "/insecure/plain/s3://mangashelf/" + st.CoverStorageKey
+		}
 		ordered = append(ordered, searchSeriesResult{
 			ID:       st.ID,
 			Title:    st.Title,
@@ -97,7 +199,12 @@ func (h *SearchHandler) search(w http.ResponseWriter, r *http.Request) {
 			Access:   st.Access,
 			GroupID:  groupIDPtr(st.GroupID),
 			Rank:     total,
-			Chapters: 0,
+			Chapters: st.ChapterCount,
+			Type:     st.Type,
+			Status:   st.Status,
+			Rating:   st.RatingAvg,
+			CoverURL: coverURL,
+			Tags:     st.Tags,
 		})
 	}
 
@@ -105,12 +212,16 @@ func (h *SearchHandler) search(w http.ResponseWriter, r *http.Request) {
 		return ordered[i].Rank < ordered[j].Rank
 	})
 
+	// Usar next_cursor do serviço (já é RFC3339 timestamp)
+	nextCursor := result.NextCursor
+
 	writeJSON(w, http.StatusOK, map[string]any{
-		"query":  q,
-		"limit":  limit,
-		"offset": offset,
-		"total":  total,
-		"results": ordered,
+		"query":       q,
+		"limit":       limit,
+		"offset":      offset,
+		"total":       result.Total, // Total real do COUNT(*), não da página
+		"next_cursor": nextCursor,
+		"results":     ordered,
 	})
 }
 
@@ -119,6 +230,18 @@ func groupIDPtr(v string) *string {
 		return nil
 	}
 	return &v
+}
+
+func isValidSlug(s string) bool {
+	if len(s) == 0 || len(s) > 64 {
+		return false
+	}
+	for _, r := range s {
+		if !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '_') {
+			return false
+		}
+	}
+	return true
 }
 
 var _ = json.Marshal

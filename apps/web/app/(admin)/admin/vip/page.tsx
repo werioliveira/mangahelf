@@ -14,6 +14,60 @@ type Plan = {
   created_at: string;
 };
 
+const PerksList = ({
+  value,
+  onChange,
+}: {
+  value: string[];
+  onChange: (v: string[]) => void;
+}) => {
+  const [draft, setDraft] = useState("");
+
+  const add = () => {
+    const p = draft.trim();
+    if (!p || value.includes(p)) {
+      setDraft("");
+      return;
+    }
+    onChange([...value, p]);
+    setDraft("");
+  };
+
+  return (
+    <Field label="Benefícios">
+      <div className="flex gap-2">
+        <input
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && add()}
+          placeholder="Digite um benefício"
+          className={inputCls}
+        />
+        <Btn onClick={add}>Adicionar</Btn>
+      </div>
+      <div className="flex flex-wrap gap-1.5 mt-2">
+        {value.map((p) => (
+          <span
+            key={p}
+            className="inline-flex items-center gap-1.5 rounded-md bg-white/5 px-2.5 py-1 text-xs text-slate-300 border border-white/10"
+          >
+            {p}
+            <button
+              type="button"
+              onClick={() => onChange(value.filter((x) => x !== p))}
+              aria-label={`Remover ${p}`}
+              className="rounded hover:bg-white/10 p-0.5"
+            >
+              <Icon name="x" className="h-3 w-3" />
+            </button>
+          </span>
+        ))}
+        {value.length === 0 && <span className="text-xs text-slate-500">Nenhum benefício</span>}
+      </div>
+    </Field>
+  );
+};
+
 async function fetchPlans() {
   const res = await fetch(`${API_URL}/admin/vip/plans`, { credentials: "include" });
   if (!res.ok) throw new Error("Erro ao carregar planos VIP");
@@ -59,11 +113,13 @@ export default function VipPage() {
   const [editing, setEditing] = useState<Plan | null>(null);
   const [editName, setEditName] = useState("");
   const [editDuration, setEditDuration] = useState("");
+  const [editPerks, setEditPerks] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [toDelete, setToDelete] = useState<Plan | null>(null);
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
   const [newDuration, setNewDuration] = useState("");
+  const [newPerks, setNewPerks] = useState<string[]>([]);
   const toast = useToast();
 
   useEffect(() => {
@@ -84,14 +140,25 @@ export default function VipPage() {
     setEditing(p);
     setEditName(p.name);
     setEditDuration(String(p.duration));
+    setEditPerks(Array.isArray(p.perks) ? p.perks : []);
   };
 
   const save = async () => {
     if (!editing) return;
     setSaving(true);
     try {
-      await patchPlan(editing.id, { name: editName, duration: parseInt(editDuration) || 0 });
-      setPlans((p) => p.map((p) => (p.id === editing.id ? { ...p, name: editName, duration: parseInt(editDuration) || 0 } : p)));
+      await patchPlan(editing.id, {
+        name: editName,
+        duration: parseInt(editDuration) || 0,
+        perks: editPerks,
+      });
+      setPlans((p) =>
+        p.map((p) =>
+          p.id === editing.id
+            ? { ...p, name: editName, duration: parseInt(editDuration) || 0, perks: editPerks }
+            : p,
+        ),
+      );
       toast.show("Plano atualizado.");
       setEditing(null);
     } catch (e) {
@@ -105,9 +172,10 @@ export default function VipPage() {
     if (!newName || !newDuration) return;
     setCreating(true);
     try {
-      await createPlan({ name: newName, duration: parseInt(newDuration) || 0, perks: "{}" });
+      await createPlan({ name: newName, duration: parseInt(newDuration) || 0, perks: newPerks });
       setNewName("");
       setNewDuration("");
+      setNewPerks([]);
       const data = await fetchPlans();
       setPlans(data ?? []);
       toast.show("Plano criado.");
@@ -165,6 +233,7 @@ export default function VipPage() {
             <Field label="Duração (dias)">
               <input type="number" value={newDuration} onChange={(e) => setNewDuration(e.target.value)} className={inputCls} />
             </Field>
+            <PerksList value={newPerks} onChange={setNewPerks} />
             <div className="flex justify-end gap-2">
               <Btn variant="ghost" onClick={() => setCreating(false)}>Cancelar</Btn>
               <Btn onClick={create} disabled={creating}>{creating ? "Criando…" : "Criar plano"}</Btn>
@@ -243,6 +312,7 @@ export default function VipPage() {
           <Field label="Duração (dias)">
             <input type="number" value={editDuration} onChange={(e) => setEditDuration(e.target.value)} className={inputCls} />
           </Field>
+          <PerksList value={editPerks} onChange={setEditPerks} />
         </Modal>
       )}
 

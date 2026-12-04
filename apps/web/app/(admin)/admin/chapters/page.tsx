@@ -6,6 +6,7 @@ import {
   errMsg, fmtDate, inputCls, useToast, type Tone,
 } from "../_components/ui";
 import { getSeriesChapters, type ChapterReview, type PageOrderItem } from "@/lib/api";
+import { Select } from "@/components/Select";
 
 type Chapter = {
   id: string;
@@ -456,39 +457,37 @@ export default function ChaptersPage() {
 
       <div className="flex flex-wrap items-center gap-3">
         <SearchBox value={query} onChange={setQuery} placeholder="Buscar capítulo ou série" />
-        <select
-          value={seriesFilter}
-          onChange={(e) => setSeriesFilter(e.target.value)}
-          aria-label="Filtrar por série"
-          className={`${inputCls} !w-auto !rounded-xl !bg-[#111830]`}
-        >
-          <option value="all">Todas as séries</option>
-          {seriesOptions.map(([id, name]) => (
-            <option key={id} value={id}>{name}</option>
-          ))}
-        </select>
-        <select
-          value={accessFilter}
-          onChange={(e) => setAccessFilter(e.target.value)}
-          aria-label="Filtrar por acesso"
-          className={`${inputCls} !w-auto !rounded-xl !bg-[#111830]`}
-        >
-          <option value="all">Todo acesso</option>
-          <option value="public">Público</option>
-          <option value="early">Antecipado</option>
-          <option value="vip_only">VIP</option>
-        </select>
-        <select
-          value={sort}
-          onChange={(e) => setSort(e.target.value as SortKey)}
-          aria-label="Ordenar"
-          className={`${inputCls} !w-auto !rounded-xl !bg-[#111830]`}
-        >
-          <option value="newest">Mais recentes</option>
-          <option value="oldest">Mais antigos</option>
-          <option value="number_asc">Número ↑</option>
-          <option value="number_desc">Número ↓</option>
-        </select>
+        <div className="w-48">
+          <Select
+            value={seriesFilter}
+            onChange={(v) => setSeriesFilter(v ?? "all")}
+            options={[{ value: "all", label: "Todas as séries" }, ...seriesOptions.map(([id, name]) => ({ value: id, label: name }))]}
+          />
+        </div>
+        <div className="w-40">
+          <Select
+            value={accessFilter}
+            onChange={(v) => setAccessFilter(v ?? "all")}
+            options={[
+              { value: "all", label: "Todo acesso" },
+              { value: "public", label: "Público" },
+              { value: "early", label: "Antecipado" },
+              { value: "vip_only", label: "VIP" },
+            ]}
+          />
+        </div>
+        <div className="w-44">
+          <Select
+            value={sort}
+            onChange={(v) => setSort((v ?? "newest") as SortKey)}
+            options={[
+              { value: "newest", label: "Mais recentes" },
+              { value: "oldest", label: "Mais antigos" },
+              { value: "number_asc", label: "Número ↑" },
+              { value: "number_desc", label: "Número ↓" },
+            ]}
+          />
+        </div>
         <button
           onClick={() => setConflictOnly((v) => !v)}
           aria-pressed={conflictOnly}
@@ -667,21 +666,25 @@ export default function ChaptersPage() {
             <p className="mt-0.5 text-sm font-medium text-slate-100">#{editing.number} · {editing.title}</p>
           </div>
           <Field label="Estado">
-            <select value={editForm.state} onChange={(e) => setEdit("state", e.target.value)} className={inputCls}>
-              <option value="draft">Rascunho</option>
-              <option value="needs_review">Revisão</option>
-              <option value="scheduled">Agendado</option>
-              <option value="processing">Processando</option>
-              <option value="published">Publicado</option>
-              <option value="removed">Removido</option>
-            </select>
+            <div className="w-64">
+              <Select value={editForm.state} onChange={(v) => setEdit("state", v ?? "draft")} options={[
+                { value: "draft", label: "Rascunho" },
+                { value: "needs_review", label: "Revisão" },
+                { value: "scheduled", label: "Agendado" },
+                { value: "processing", label: "Processando" },
+                { value: "published", label: "Publicado" },
+                { value: "removed", label: "Removido" },
+              ]} />
+            </div>
           </Field>
           <Field label="Acesso">
-            <select value={editForm.access} onChange={(e) => setEdit("access", e.target.value)} className={inputCls}>
-              <option value="public">Público</option>
-              <option value="early">Acesso antecipado</option>
-              <option value="vip_only">Somente VIP</option>
-            </select>
+            <div className="w-64">
+              <Select value={editForm.access} onChange={(v) => setEdit("access", v ?? "public")} options={[
+                { value: "public", label: "Público" },
+                { value: "early", label: "Acesso antecipado" },
+                { value: "vip_only", label: "Somente VIP" },
+              ]} />
+            </div>
           </Field>
           {editForm.state === "scheduled" && (
             <Field label="Publicar em" hint="O capítulo será publicado automaticamente neste horário.">

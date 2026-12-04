@@ -8,6 +8,7 @@ import {
 } from "../_components/ui";
 import type { Series } from "../_components/SeriesForm";
 import { coverUrl } from "@/lib/api";
+import { Select } from "@/components/Select";
 
 const ACCESS: Record<string, { label: string; tone: Tone }> = {
   public: { label: "Público", tone: "green" },
@@ -44,36 +45,9 @@ function FilterSelect({
   options: { value: string; label: string }[];
 }) {
   return (
-    <label className="relative">
+    <label className="relative block w-40">
       <span className="sr-only">{label}</span>
-      <select
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className={[
-          "h-10 appearance-none rounded-lg border bg-white/[0.03] pl-3 pr-9 text-sm outline-none transition-colors",
-          "focus:border-indigo-400/60 focus:ring-2 focus:ring-indigo-400/20",
-          value === "all"
-            ? "border-white/10 text-slate-400 hover:border-white/20"
-            : "border-indigo-400/40 text-slate-100",
-          "[&>option]:bg-slate-900 [&>option]:text-slate-100",
-        ].join(" ")}
-      >
-        {options.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
-        ))}
-      </select>
-      <svg
-        aria-hidden="true"
-        viewBox="0 0 20 20"
-        className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.8"
-      >
-        <path d="m5 8 5 5 5-5" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
+      <Select value={value} onChange={(v) => onChange(v ?? "all")} options={options} />
     </label>
   );
 }

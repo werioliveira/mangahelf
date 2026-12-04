@@ -2,14 +2,15 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
-import { BookOpen, ChevronRight, Clock, Crown, Star, Eye, Calendar, Zap } from "lucide-react";
-import { SectionHeader, Divider } from "@/components/SectionHeader";
+import { BookOpen, ChevronRight, Crown, Star, Eye, Calendar, Tag, Rss } from "lucide-react";
+import { Divider } from "@/components/SectionHeader";
 import { SeriesCover } from "@/components/SeriesCover";
+import { ChapterListSection } from "@/components/ChapterListSection";
 import { FavoriteButton } from "@/components/FavoriteButton";
-import { Countdown } from "@/components/Countdown";
+import { FollowButton } from "@/components/FollowButton";
 import { SeriesRating } from "@/components/SeriesRating";
-import { btnPrimary, btnOutline } from "@/lib/ui";
-import { coverUrl, fetchSeriesBySlug, listChaptersBySeries } from "@/lib/api.server";
+import { SimilarSeries } from "@/components/SimilarSeries";
+import { coverUrl, fetchSeriesBySlug, listChaptersBySeries, fetchChapterReads } from "@/lib/api.server";
 import SeriesContinueButton from "@/components/SeriesContinueButton";
 
 type Props = { params: Promise<{ slug: string }> };
@@ -22,7 +23,31 @@ const STATUS_LABEL: Record<string, string> = {
 };
 
 const TYPE_LABEL: Record<string, string> = { manga: "Manga", manhwa: "Manhwa", manhua: "Manhua" };
-const fmtDate = (iso: string) => new Date(iso).toLocaleDateString("pt-BR");
+
+const CATEGORY_ICON: Record<string, any> = {
+  genre: Tag,
+  content_warning: Tag,
+  theme: Tag,
+};
+
+function TagBadge({ tag }: { tag: { label: string; color: string; category: string } }) {
+  const Icon = CATEGORY_ICON[tag.category] || Tag;
+  return (
+    <span className="inline-flex items-center gap-1 px-2.5 py-1 text-[10px] font-semibold rounded-full border" style={{ backgroundColor: `${tag.color}20`, borderColor: `${tag.color}60`, color: tag.color }}>
+      <Icon className="h-2.5 w-2.5" />
+      {tag.label}
+    </span>
+  );
+}
+
+function GenreBadge({ genre }: { genre: { label: string; color: string } }) {
+  return (
+    <span className="inline-flex items-center gap-1 px-2.5 py-1 text-[10px] font-semibold rounded-full border" style={{ backgroundColor: `${genre.color}20`, borderColor: `${genre.color}60`, color: genre.color }}>
+      <Tag className="h-2.5 w-2.5" />
+      {genre.label}
+    </span>
+  );
+}
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params;
@@ -44,13 +69,15 @@ export default async function SeriesPage({ params }: Props) {
   const s = await fetchSeriesBySlug(slug);
   if (!s) notFound();
 
-  const chapters = [...((await listChaptersBySeries(s.id)) ?? [])].sort((a, b) => b.number - a.number);
-  const latest = chapters[0];
-  const first = chapters[chapters.length - 1];
+  const chapterList = await listChaptersBySeries(s.id);
+  const chapterCount = chapterList?.length ?? 0;
   const cover = s.cover_storage_key ? coverUrl(s.cover_storage_key) ?? null : null;
   const isVip = s.access === "vip_only";
   const status = (s as { status?: string }).status;
   const typeLabel = TYPE_LABEL[String(s.type).toLowerCase()] ?? s.type;
+
+  // Fetch read chapter IDs for the logged-in user
+  const readChapterIds = new Set(await fetchChapterReads(s.id));
 
   return (
     <>
@@ -83,7 +110,7 @@ export default async function SeriesPage({ params }: Props) {
           <div className="flex flex-col md:flex-row gap-8 md:gap-12">
             {/* Capa */}
             <div className="relative shrink-0 self-start">
-              <div className="relative w-52 md:w-64 aspect-[3/4] rounded-2xl overflow-hidden shadow-2xl shadow-black/50 ring-1 ring-white/10">
+              <div className="relative w-52 md:w-64 aspect-cover rounded-2xl overflow-hidden shadow-2xl shadow-black/50 ring-1 ring-white/10">
                 <SeriesCover
                   src={cover}
                   title={s.title}
@@ -102,12 +129,51 @@ export default async function SeriesPage({ params }: Props) {
 
             {/* Informações */}
             <div className="min-w-0 flex-1">
+            {isVip && (
               <div className="flex flex-wrap gap-2 mb-3">
-                {isVip && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-violet-600/15 text-violet-400 border border-violet-600/30 px-3 py-1 text-xs font-semibold">
-                    <Crown className="h-3 w-3" /> VIP
-                  </span>
-                )}
+                <span className="inline-flex items-center gap-1 rounded-full bg-violet-600/15 text-violet-400 border border-violet-600/30 px-3 py-1 text-xs font-semibold">
+                  <Crown className="h-3 w-3" /> VIP
+                </span>
+              </div>
+            )}
+
+            {s.is_new && (
+              <div className="flex flex-wrap gap-2 mb-3">
+                <span className="inline-flex items-center gap-1 rounded-full bg-primary/15 text-primary border border-primary/30 px-3 py-1 text-xs font-semibold">
+                  Novo
+                </span>
+              </div>
+            )}
+
+            {/* Tags + Generos + seguir/favoritar na mesma linha */}
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                <div className="flex flex-wrap gap-1.5">
+                  {s.tags?.map((tag) => (
+                    <TagBadge key={tag.id} tag={tag} />
+                  ))}
+                  {s.genres?.map((genre) => (
+                    <GenreBadge key={genre.id} genre={genre} />
+                  ))}
+                </div>
+                <div className="flex items-center gap-2 ml-auto">
+                  <FollowButton
+                    seriesId={s.id}
+                    seriesTitle={s.title}
+                    seriesSlug={s.slug}
+                    seriesCoverStorageKey={s.cover_storage_key ?? undefined}
+                  />
+                  <FavoriteButton seriesId={s.id} />
+                  <Link
+                    href={`/rss/series/${s.id}.xml`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center justify-center h-11 w-11 rounded-lg bg-secondary/50 border border-border text-muted-foreground hover:bg-secondary hover:text-foreground hover:border-primary/50 transition-colors"
+                    title="Feed RSS desta série"
+                    aria-label="Feed RSS desta série"
+                  >
+                    <Rss className="h-5 w-5" />
+                  </Link>
+                </div>
               </div>
 
               <h1 className="font-heading text-3xl md:text-4xl lg:text-5xl font-black text-foreground mb-3 leading-tight">
@@ -116,16 +182,6 @@ export default async function SeriesPage({ params }: Props) {
 
               {/* Meta row */}
               <div className="flex flex-wrap items-center gap-4 text-sm text-muted-foreground mb-4">
-                <span className="flex items-center gap-1.5">
-                  <BookOpen className="w-4 h-4 text-primary" />
-                  {chapters.length} {chapters.length === 1 ? "capítulo" : "capítulos"}
-                </span>
-                {latest && (
-                  <span className="flex items-center gap-1.5">
-                    <Clock className="w-4 h-4 text-accent" />
-                    Atualizado em {fmtDate(latest.created_at)}
-                  </span>
-                )}
                 {status && (
                   <span className={`px-2.5 py-0.5 text-xs font-semibold border rounded-full ${
                     status === "completed" ? "bg-emerald-500/15 text-emerald-400 border-emerald-500/30" :
@@ -137,6 +193,7 @@ export default async function SeriesPage({ params }: Props) {
                   </span>
                 )}
               </div>
+
 
               {/* Voto do usuário (interativo) */}
               <div className="mb-5">
@@ -152,15 +209,6 @@ export default async function SeriesPage({ params }: Props) {
                   {s.synopsis}
                 </p>
               )}
-
-              <div className="flex flex-wrap gap-3">
-                {first && latest ? (
-                  <SeriesContinueButton slug={s.slug} seriesId={s.id} />
-                ) : (
-                  <span className="text-sm text-muted-foreground">Sem capítulos publicados</span>
-                )}
-                <FavoriteButton seriesId={s.id} />
-              </div>
             </div>
           </div>
         </div>
@@ -173,66 +221,20 @@ export default async function SeriesPage({ params }: Props) {
         <div className="mx-auto max-w-[1400px] px-6">
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-8">
             <StatCard label="Avaliação" value={(s.rating_avg ?? 0).toFixed(1)} icon={Star} iconClass="text-amber-400" bg="bg-amber-500/10 border-amber-500/20" suffix="/5" />
-            <StatCard label="Visualizações" value={String(s.rating_count ?? 0)} icon={Eye} iconClass="text-accent" bg="bg-accent/10 border-accent/20" />
-            <StatCard label="Capítulos" value={String(chapters.length)} icon={BookOpen} iconClass="text-primary" bg="bg-primary/10 border-primary/20" />
+            <StatCard label="Avaliações" value={String(s.rating_count ?? 0)} icon={Eye} iconClass="text-accent" bg="bg-accent/10 border-accent/20" />
+            <StatCard label="Capítulos" value={String(chapterCount)} icon={BookOpen} iconClass="text-primary" bg="bg-primary/10 border-primary/20" />
             <StatCard label="Status" value={STATUS_LABEL[status ?? ""] ?? status ?? "—"} icon={Calendar} iconClass="text-emerald-400" bg="bg-emerald-500/10 border-emerald-500/20" isText />
           </div>
 
-          {/* ───────── LISTA DE CAPÍTULOS ───────── */}
-          <div className="bg-card rounded-2xl border border-border overflow-hidden">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-5 border-b border-border">
-              <div className="flex items-center gap-3">
-                <div className="flex items-center justify-center w-9 h-9 rounded-xl bg-primary/10 border border-primary/20">
-                  <BookOpen className="w-4 h-4 text-primary" />
-                </div>
-                <div>
-                  <h2 className="font-heading text-lg font-black text-foreground">LISTA DE CAPÍTULOS</h2>
-                  <p className="text-xs text-muted-foreground">{chapters.length} capítulos disponíveis</p>
-                </div>
-              </div>
-            </div>
-
-            <div className="max-h-[520px] overflow-y-auto divide-y divide-border/60">
-              {chapters.length > 0 ? (
-                chapters.map((c, i) => {
-                  const early = c.access === "early" && c.public_at;
-                  return (
-                    <Link
-                      key={c.id}
-                      href={`/manga/${s.slug}/capitulos/${c.number}`}
-                      className="group flex items-center justify-between px-5 py-3.5 hover:bg-secondary/50 transition-all cursor-pointer"
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        {i === 0 && (
-                          <span className="flex-shrink-0 flex items-center gap-1 px-2 py-0.5 text-[10px] font-black text-accent bg-accent/10 border border-accent/20 rounded-md">
-                            <Zap className="w-2.5 h-2.5" />
-                            NOVO
-                          </span>
-                        )}
-                        <span className="text-sm font-semibold text-foreground group-hover:text-primary transition-colors truncate">
-                          Capítulo {c.number}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-3 flex-shrink-0">
-                        {early && <Countdown to={c.public_at!} />}
-                        <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                          <Clock className="w-3 h-3" />
-                          {fmtDate(c.created_at)}
-                        </span>
-                        <ChevronRight className="h-4 w-4 text-muted-foreground/40 transition-colors group-hover:text-primary" />
-                      </div>
-                    </Link>
-                  );
-                })
-              ) : (
-                <div className="py-12 text-center text-sm text-muted-foreground">
-                  Nenhum capítulo publicado ainda.
-                </div>
-              )}
-            </div>
-          </div>
+            <ChapterListSection
+              seriesId={s.id}
+              seriesSlug={s.slug}
+              readChapterIds={readChapterIds}
+            />
         </div>
       </section>
+
+      <SimilarSeries seriesId={s.id} />
     </>
   );
 }

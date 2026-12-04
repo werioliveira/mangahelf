@@ -19,6 +19,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -38,6 +39,7 @@ import (
 	"github.com/mangashelf/mangashelf/internal/auth"
 	"github.com/mangashelf/mangashelf/internal/authz"
 	"github.com/mangashelf/mangashelf/internal/config"
+	"github.com/mangashelf/mangashelf/internal/payments"
 	"github.com/mangashelf/mangashelf/internal/ports"
 	"github.com/mangashelf/mangashelf/internal/queue"
 	"github.com/mangashelf/mangashelf/internal/services"
@@ -226,7 +228,44 @@ func main() {
 	r.Use(auth.CSRFMiddleware(authCfg, sm))
 	r.Use(rateLimitMiddleware(authCfg, sm))
 
+	var settingsSvc *services.SettingService
+	if pool != nil {
+		settingsSvc = services.NewSettingService(db)
+	}
+
+	// Load password_min_length from settings if available
+	if settingsSvc != nil {
+		if setting, ok, err := settingsSvc.Get(context.Background(), "password_min_length"); err == nil && ok {
+			var n int
+			if err := json.Unmarshal(setting.Value, &n); err == nil && n > 0 {
+				authCfg.PasswordMinLength = n
+			}
+		}
+	}
+
 	requireMFA := cfg.Env != "development"
+	if settingsSvc != nil {
+		if v, ok, err := settingsSvc.GetBool(context.Background(), "mfa_required_for_staff"); err == nil && ok {
+			requireMFA = v
+		}
+	}
+
+	// Carrega defaults e limites de configuracoes de conteudo no startup.
+	defaultSeriesAccess := "public"
+	defaultChapterAccess := "public"
+	maxChaptersPerSeries := 0
+	if settingsSvc != nil {
+		if v, ok, _ := settingsSvc.GetString(context.Background(), "default_series_access"); ok && v != "" {
+			defaultSeriesAccess = v
+		}
+		if v, ok, _ := settingsSvc.GetString(context.Background(), "default_chapter_access"); ok && v != "" {
+			defaultChapterAccess = v
+		}
+		if v, ok, err := settingsSvc.GetInt(context.Background(), "max_chapters_per_series"); err == nil && ok {
+			maxChaptersPerSeries = v
+		}
+	}
+
 	authzResolver := authz.NewResolverWithMFA(pool, requireMFA)
 	authzRouter := authz.NewRouter(authzResolver, authCfg.MFAWindow)
 
@@ -307,9 +346,11 @@ func main() {
 		slog.Info("rotas de auth registradas")
 
 		cache := memory.New()
-		seriesSvc := services.NewSeriesService(db, cache, storage)
-		chapterSvc := services.NewChapterService(db, cache, storage)
-		catalogHandler := httpapi.NewCatalogHandler(seriesSvc, chapterSvc)
+		seriesSvc := services.NewSeriesService(db, cache, storage, defaultSeriesAccess)
+		chapterSvc := services.NewChapterService(db, cache, storage, defaultChapterAccess, maxChaptersPerSeries)
+		contentTagSvc := services.NewContentTagService(db)
+		genreSvc := services.NewGenreService(db)
+		catalogHandler := httpapi.NewCatalogHandler(seriesSvc, chapterSvc, contentTagSvc, genreSvc)
 		catalogHandler.RegisterRoutes(authzRouter)
 		slog.Info("rotas de catalogo registradas")
 
@@ -323,22 +364,22 @@ func main() {
 		favoritesHandler.RegisterRoutes(authzRouter)
 		slog.Info("rotas de favoritos registradas")
 
+		mediaSvc := services.NewMediaService(db, storage, cfg, authSvc)
+		followSvc := services.NewFollowService(db)
+		followsHandler := httpapi.NewSeriesFollowsHandler(followSvc, authSvc, mediaSvc)
+		followsHandler.RegisterRoutes(authzRouter)
+		slog.Info("rotas de series seguidas registradas")
+
 		readingHistorySvc := services.NewReadingHistoryService(db)
 		readingHistoryHandler := httpapi.NewReadingHistoryHandler(readingHistorySvc, authSvc)
 		readingHistoryHandler.RegisterRoutes(authzRouter)
-		slog.Info("rotas de historico de leitura registradas")
+		slog.Info("rotas de historico de leitura registrada")
 
-		chapterCommentSvc := services.NewChapterCommentService(db)
-		chapterCommentHandler := httpapi.NewChapterCommentHandler(chapterCommentSvc, authSvc)
-		chapterCommentHandler.RegisterRoutes(authzRouter)
-		slog.Info("rotas de comentarios registradas")
+		readingStatsSvc := services.NewReadingStatsService(db)
+		readingStatsHandler := httpapi.NewReadingStatsHandler(readingStatsSvc, authSvc, mediaSvc)
+		readingStatsHandler.RegisterRoutes(authzRouter)
+		slog.Info("rotas de estatisticas de leitura registradas")
 
-		ratingSvc := services.NewRatingService(db)
-		ratingHandler := httpapi.NewRatingHandler(ratingSvc, seriesSvc, authSvc)
-		ratingHandler.RegisterRoutes(authzRouter)
-		slog.Info("rotas de avaliacao registradas")
-
-		mediaSvc := services.NewMediaService(db, storage, cfg, authSvc)
 		mediaHandler := httpapi.NewMediaHandler(mediaSvc, authSvc)
 		mediaHandler.RegisterRoutes(authzRouter)
 		slog.Info("rotas de upload registradas")
@@ -350,22 +391,76 @@ func main() {
 		readerHandler.RegisterRoutes(authzRouter)
 		slog.Info("rotas de leitor registradas")
 
-		vipSvc := services.NewVipService(db)
+		// Load vip settings from CMS settings, with defaults from migrations.
+		vipTrialDays, vipEarlyAccessHours, vipMaxDevices := 7, 24, 2
+		if settingsSvc != nil {
+			loadVipIntSetting := func(key string, out *int) {
+				if setting, ok, err := settingsSvc.Get(context.Background(), key); err == nil && ok {
+					var n int
+					if err := json.Unmarshal(setting.Value, &n); err == nil && n > 0 {
+						*out = n
+					}
+				}
+			}
+			loadVipIntSetting("vip_trial_days", &vipTrialDays)
+			loadVipIntSetting("vip_early_access_hours", &vipEarlyAccessHours)
+			loadVipIntSetting("vip_max_devices", &vipMaxDevices)
+		}
+
+		vipSvc := services.NewVipService(db, vipTrialDays, vipEarlyAccessHours, vipMaxDevices)
 		vipHandler := httpapi.NewVipHandler(vipSvc, authSvc)
 		vipHandler.RegisterRoutes(authzRouter)
 		slog.Info("rotas de vip registradas")
 
-		settingsSvc := services.NewSettingService(db)
+		var payProvider payments.Provider
+		switch cfg.PaymentsDriver {
+		case "", "none":
+			payProvider = payments.NoneProvider{}
+		case "mercadopago":
+			payProvider = payments.MercadoPagoProvider{AccessToken: cfg.MercadoPagoAccessToken}
+		case "asaas":
+			payProvider = payments.AsaasProvider{APIKey: cfg.AsaasApiKey}
+		default:
+			slog.Warn("payments driver desconhecido, usando none", "driver", cfg.PaymentsDriver)
+			payProvider = payments.NoneProvider{}
+		}
+		paymentSvc := services.NewPaymentService(db, payProvider)
+		paymentHandler := httpapi.NewPaymentHandler(paymentSvc)
+		paymentHandler.RegisterRoutes(authzRouter)
+		slog.Info("rotas de pedidos vip registradas", "driver", payProvider.Name())
+
 		settingsHandler := httpapi.NewSettingsHandler(settingsSvc, authSvc)
 		settingsHandler.RegisterRoutes(authzRouter)
+		authHandler.SetSettingsService(settingsSvc)
+		r.Use(httpapi.MaintenanceMiddleware(settingsSvc))
+		r.Use(httpapi.RegistrationMiddleware(settingsSvc))
 		slog.Info("rotas de configuracoes registradas")
 
-		adminSvc := services.NewAdminService(db)
-		adminHandler := httpapi.NewAdminHandler(adminSvc, authSvc, chapterSvc, seriesSvc)
+		webhookSvc := services.NewWebhookService(db)
+
+		auditSvc := audit.NewService(pool)
+
+		adminSvc := services.NewAdminService(db, auditSvc)
+		adminHandler := httpapi.NewAdminHandler(adminSvc, authSvc, chapterSvc, seriesSvc, contentTagSvc, genreSvc, webhookSvc)
+		adminHandler.SetSettingsService(settingsSvc)
 		adminHandler.RegisterRoutes(authzRouter)
 		slog.Info("rotas de admin registradas")
 
-		publishHandler := httpapi.NewPublishHandler(chapterSvc, db)
+		reportSvc := services.NewReportService(db)
+		reportsHandler := httpapi.NewReportsHandler(reportSvc, authSvc)
+		reportsHandler.RegisterRoutes(authzRouter)
+		slog.Info("rotas de denuncias registradas")
+
+		rssSvc := services.NewRSSService(db, cfg.PUBLICURL)
+		rssHandler := httpapi.NewRSSHandler(rssSvc)
+		rssHandler.RegisterRoutes(authzRouter)
+		slog.Info("rotas de RSS registradas")
+
+		webhookHandler := httpapi.NewWebhookHandler(webhookSvc)
+		webhookHandler.RegisterRoutes(authzRouter)
+		slog.Info("rotas de webhook registradas")
+
+		publishHandler := httpapi.NewPublishHandler(chapterSvc, followSvc, webhookSvc, db)
 		publishHandler.RegisterRoutes(authzRouter)
 		slog.Info("rotas de publicacao registradas")
 
@@ -373,11 +468,17 @@ func main() {
 		chapterEditHandler.RegisterRoutes(authzRouter)
 		slog.Info("rotas de edicao de capitulo registradas")
 
+		chapterCommentSvc := services.NewChapterCommentService(db)
+		chapterCommentHandler := httpapi.NewChapterCommentHandler(chapterCommentSvc, authSvc)
+		chapterCommentHandler.RegisterRoutes(authzRouter)
+		slog.Info("rotas de comentarios de capitulo registradas")
+
 		uploadSvc := services.NewUploadService(db, storage)
 		if cfg.EnableWorker && cfg.UploadPipelineEnabled {
 			redisAddr := getRedisAddr(cfg)
 			asynqEnqueuer := queue.NewClient(redisAddr)
 			uploadSvc.SetEnqueuer(asynqEnqueuer)
+			webhookSvc.SetEnqueuer(asynqEnqueuer)
 			slog.Info("Asynq enqueuer configurado", "redis", redisAddr)
 		} else if !cfg.UploadPipelineEnabled {
 			slog.Warn("UPLOAD_PIPELINE_ENABLED=false: novo fluxo de upload desligado; enqueuer mantido em noop (nenhum job novo sera enfileirado)")
@@ -403,7 +504,15 @@ func main() {
 		}
 		slog.Info("rotas de OIDC registradas")
 
-		auditSvc := audit.NewService(pool)
+		settingsHandler.SetAuditService(auditSvc)
+
+		auditHandler := httpapi.NewAuditHandler(auditSvc)
+		auditHandler.RegisterRoutes(authzRouter)
+		slog.Info("rotas de auditoria registradas")
+
+		rolesHandler := httpapi.NewRolesHandler(db)
+		rolesHandler.RegisterRoutes(authzRouter)
+		slog.Info("rotas de roles registradas")
 
 		// Passkeys (WebAuthn) — servico compartilha o gerente de sessoes com o restante da API.
 		passkeySvc, err := auth.NewService(authCfg, pool, auth.NewMemoryLimiter(), auditSvc, sm)
@@ -436,9 +545,16 @@ func main() {
 		}
 
 		searchSvc := services.NewSearchService(db, searchEngine)
-		searchHandler := httpapi.NewSearchHandler(searchSvc, seriesSvc)
-		searchHandler.RegisterRoutes(authzRouter)
+		searchHandler := httpapi.NewSearchHandler(searchSvc, seriesSvc, cfg.ImgproxyBaseURL)
+		// Rate limiting para busca pública (ex: 30 req/min por IP)
+		searchLimiter := newSearchRateLimiter()
+		authzRouter.HandlePolicy(http.MethodGet, "/search", authz.Public(), searchLimiter(searchHandler.Search))
 		slog.Info("rotas de busca registradas")
+
+		recSvc := services.NewRecommendationService(db)
+		recHandler := httpapi.NewRecommendationsHandler(recSvc, authSvc, mediaSvc)
+		recHandler.RegisterRoutes(authzRouter)
+		slog.Info("rotas de recomendacoes registradas")
 	} else {
 		slog.Warn("DATABASE_URL nao definida; rotas de auth e catalogo indisponiveis")
 	}
@@ -720,7 +836,7 @@ func rateLimitMiddleware(authCfg auth.Config, sm *scs.SessionManager) func(http.
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			path := r.URL.Path
-			if !strings.HasPrefix(path, "/auth/") {
+			if !strings.HasPrefix(path, "/auth/") && !strings.HasPrefix(path, "/me/follows") && path != "/me/notifications" {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -773,6 +889,15 @@ func rateLimitMiddleware(authCfg auth.Config, sm *scs.SessionManager) func(http.
 					http.Error(w, "rate limited", http.StatusTooManyRequests)
 					return
 				}
+			case (strings.HasPrefix(path, "/me/follows") || path == "/me/notifications") && (r.Method == http.MethodPost || r.Method == http.MethodDelete || r.Method == http.MethodGet):
+				keys := []auth.KeyRule{
+					{Key: "ip:" + ip.String(), Rule: auth.Rule{Limit: 60, Window: time.Minute}},
+				}
+				if d, _ := limiter.AllowAll(r.Context(), keys); !d.Allowed {
+					w.Header().Set("Retry-After", d.RetryAfter.String())
+					http.Error(w, "rate limited", http.StatusTooManyRequests)
+					return
+				}
 			}
 			next.ServeHTTP(w, r)
 		})
@@ -790,6 +915,47 @@ func extractEmailFromBody(r *http.Request) string {
 		return ""
 	}
 	return strings.ToLower(strings.TrimSpace(m["email"]))
+}
+
+// newSearchRateLimiter cria um rate limiter simples para busca pública
+// Usa memória in-process; para produção multi-instance usar Redis
+func newSearchRateLimiter() func(http.HandlerFunc) http.HandlerFunc {
+	type clientState struct {
+		count       int
+		windowStart time.Time
+	}
+	var mu sync.Mutex
+	clients := make(map[string]*clientState)
+	const maxRequests = 30 // por janela
+	const window = time.Minute
+
+	return func(next http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			ip := r.RemoteAddr
+			if forwarded := r.Header.Get("X-Forwarded-For"); forwarded != "" {
+				ip = strings.Split(forwarded, ",")[0]
+			}
+
+			mu.Lock()
+			state, ok := clients[ip]
+			now := time.Now()
+			if !ok || now.Sub(state.windowStart) > window {
+				clients[ip] = &clientState{count: 1, windowStart: now}
+				mu.Unlock()
+				next.ServeHTTP(w, r)
+				return
+			}
+			if state.count >= maxRequests {
+				mu.Unlock()
+				w.Header().Set("Retry-After", "60")
+				http.Error(w, "rate limited", http.StatusTooManyRequests)
+				return
+			}
+			state.count++
+			mu.Unlock()
+			next.ServeHTTP(w, r)
+		}
+	}
 }
 
 func runMigrations(ctx context.Context, pool *pgxpool.Pool) error {

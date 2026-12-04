@@ -7,6 +7,7 @@ import {
 } from "./_components/ui";
 
 import { cookies } from "next/headers";
+import { Reveal } from "@/components/motion-primitives";
 
 const API_URL = process.env.API_INTERNAL_URL || "http://localhost:8080";
 
@@ -83,10 +84,12 @@ const AreaChart = ({ values }: { values: number[] }) => {
 };
 
 export default async function DashboardPage() {
-  const [series, users] = (await Promise.all([fetchJson("/admin/series"), fetchJson("/admin/users")])) as [
-    Series[],
-    User[],
-  ];
+  const [seriesData, usersData] = await Promise.all([
+    fetchJson("/admin/series"),
+    fetchJson("/admin/users"),
+  ]);
+  const series = (seriesData ?? []) as Series[];
+  const users = (usersData ?? []) as User[];
 
   const totalChapters = series.reduce((acc, s) => acc + s.chapter_count, 0);
   const totalVip = users.filter((u) => u.has_vip).length;
@@ -113,15 +116,15 @@ export default async function DashboardPage() {
   return (
     <div className="mx-auto max-w-7xl space-y-6">
       {/* Stats */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <Reveal className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard label="Séries" value={series.length.toLocaleString("pt-BR")} iconName="book" tone="indigo" hint={`${byAccess[0].count} públicas`} />
         <StatCard label="Capítulos" value={totalChapters.toLocaleString("pt-BR")} iconName="layers" tone="sky" hint={`${avgChapters} por série em média`} />
         <StatCard label="Usuários" value={users.length.toLocaleString("pt-BR")} iconName="users" tone="emerald" hint={`${activeUsers} ativos`} />
         <StatCard label="Assinantes VIP" value={totalVip.toLocaleString("pt-BR")} iconName="crown" tone="amber" hint={`${vipPct}% dos usuários`} />
-      </div>
+      </Reveal>
 
       {/* Charts */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-5">
+      <Reveal className="grid grid-cols-1 gap-4 lg:grid-cols-5" delay={0.05}>
         <Panel className="p-6 lg:col-span-3">
           <div className="mb-6 flex items-start justify-between">
             <div>
@@ -178,10 +181,10 @@ export default async function DashboardPage() {
             </div>
           )}
         </Panel>
-      </div>
+      </Reveal>
 
       {/* Tables */}
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-5">
+      <Reveal className="grid grid-cols-1 gap-4 xl:grid-cols-5" delay={0.1}>
         <Panel className="overflow-hidden xl:col-span-3">
           <div className="flex items-center justify-between px-6 py-5">
             <h2 className="text-base font-semibold text-white">Séries recentes</h2>
@@ -265,7 +268,7 @@ export default async function DashboardPage() {
             </tbody>
           </table>
         </Panel>
-      </div>
+      </Reveal>
     </div>
   );
 }

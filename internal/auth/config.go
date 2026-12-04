@@ -32,6 +32,7 @@ type Config struct {
 	HMACKey            []byte
 	RPID               string
 	RPOrigins          []string
+	PasswordMinLength  int
 }
 
 type EncryptionKey struct {
@@ -70,6 +71,7 @@ func DefaultConfig() Config {
 		SessionTokenLen: 32,
 		RPID:            "",
 		RPOrigins:       []string{},
+		PasswordMinLength: 8,
 	}
 }
 

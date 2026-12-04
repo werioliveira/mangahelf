@@ -9,3 +9,12 @@ type IngestItemArgs struct {
 }
 
 func (IngestItemArgs) Kind() string { return "ingest_item" }
+
+// WebhookDispatchArgs envia um webhook para uma URL registrada.
+type WebhookDispatchArgs struct {
+	WebhookID string `json:"webhook_id"`
+	Event     string `json:"event"`
+	Data      any    `json:"data"`
+}
+
+func (WebhookDispatchArgs) Kind() string { return "webhook_dispatch" }

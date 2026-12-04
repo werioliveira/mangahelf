@@ -6,6 +6,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { coverUrl, useReadingHistory, type ReadingHistoryItem } from "@/lib/api";
+import ReadingStats from "./ReadingStats";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "/api";
 
@@ -129,6 +130,8 @@ export default function ProfilePage() {
             </div>
           </div>
         )}
+
+        <ReadingStats />
       </div>
     </section>
   );

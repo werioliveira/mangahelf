@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import { overlayVariants, popVariants, toastVariants, t, spring } from "@/lib/motion";
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL || "/api";
 
@@ -19,6 +21,7 @@ const PATHS: Record<string, string> = {
   book: "M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2zM4 19a2 2 0 0 1 2-2h13",
   check: "M20 6 9 17l-5-5",
   alert: "M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0",
+  revert: "M3 4v5h5M4.5 9a7.5 7.5 0 1 1-.3 4",
 };
 
 export const Icon = ({ name, className = "h-4 w-4" }: { name: string; className?: string }) => (
@@ -37,14 +40,14 @@ const TONES: Record<Tone, string> = {
   gray: "bg-white/5 text-slate-400 ring-white/10",
 };
 
-export const Badge = ({ tone = "gray", children }: { tone?: Tone; children: React.ReactNode }) => (
-  <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset ${TONES[tone]}`}>
+export const Badge = ({ tone = "gray", children, className = "" }: { tone?: Tone; children: React.ReactNode; className?: string }) => (
+  <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset ${TONES[tone]} ${className}`}>
     {children}
   </span>
 );
 
 export const inputCls =
-  "w-full rounded-lg border border-white/10 bg-[#0b1020] px-3 py-2.5 text-sm text-slate-100 outline-none transition-colors placeholder:text-slate-600 focus:border-indigo-400/60 focus:ring-2 focus:ring-indigo-400/20 [color-scheme:dark]";
+  "w-full rounded-lg border border-white/10 bg-[#0b1020] px-3 py-2.5 text-sm text-slate-100 outline-none transition-[color,background-color,border-color,box-shadow] duration-200 placeholder:text-slate-600 focus:border-indigo-400/60 focus:ring-2 focus:ring-indigo-400/20 focus:shadow-lg focus:shadow-indigo-500/10 [color-scheme:dark]";
 
 const BTN = {
   primary: "bg-indigo-500 text-white hover:bg-indigo-400 disabled:bg-indigo-500/50",
@@ -57,8 +60,11 @@ export const Btn = ({
   className = "",
   ...props
 }: React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: keyof typeof BTN }) => (
-  <button
-    {...props}
+  <motion.button
+    {...(props as any)}
+    whileHover={{ y: -2 }}
+    whileTap={{ scale: 0.98 }}
+    transition={spring}
     className={`inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-medium transition-colors disabled:cursor-not-allowed ${BTN[variant]} ${className}`}
   />
 );
@@ -98,9 +104,9 @@ export function Modal({
   }[size];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <motion.div variants={overlayVariants} initial="initial" animate="animate" exit="exit" className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
-      <div role="dialog" aria-modal="true" className={`relative flex flex-col ${sizeCls} w-full rounded-2xl bg-[#111830] shadow-2xl ${size === "full" ? "overflow-hidden" : "border border-white/10"}`}>
+      <motion.div variants={popVariants} initial="initial" animate="animate" exit="exit" role="dialog" aria-modal="true" className={`relative flex flex-col ${sizeCls} w-full rounded-2xl bg-[#111830] shadow-2xl ${size === "full" ? "overflow-hidden" : "border border-white/10"}`}>
         <div className={`flex items-center justify-between px-6 py-4 ${size === "full" ? "" : "border-b border-white/5"}`}>
           <h3 className="text-base font-semibold text-white">{title}</h3>
           <button onClick={onClose} aria-label="Fechar" className="rounded-md p-1 text-slate-500 hover:bg-white/5 hover:text-white">
@@ -109,8 +115,8 @@ export function Modal({
         </div>
         <div className={`space-y-4 px-6 py-5 ${size === "full" ? "overflow-y-auto flex-1" : ""}`}>{children}</div>
         <div className={`flex justify-end gap-2 px-6 py-4 ${size === "full" ? "border-t border-white/5" : "border-t border-white/5"}`}>{footer}</div>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 }
 
@@ -189,7 +195,7 @@ export const Spinner = ({ label }: { label: string }) => (
 // ---------------- Skeleton loading primitives ----------------
 
 export const Skeleton = ({ className = "" }: { className?: string }) => (
-  <div aria-hidden="true" className={`animate-pulse rounded-md bg-white/[0.06] ${className}`} />
+  <div aria-hidden="true" className={`skeleton-shimmer rounded-md bg-white/[0.06] ${className}`} />
 );
 
 export function SkeletonTable({ rows = 6, cols = 6 }: { rows?: number; cols?: number }) {
@@ -287,19 +293,28 @@ export function useToast() {
     setToast({ msg, ok });
     setTimeout(() => setToast(null), 3500);
   }, []);
-  const node = toast ? (
-    <div
-      role="status"
-      className={`fixed bottom-6 right-6 z-[60] flex items-center gap-2 rounded-xl border px-4 py-3 text-sm shadow-xl ${
-        toast.ok
-          ? "border-emerald-400/20 bg-[#0f2a22] text-emerald-200"
-          : "border-red-400/20 bg-[#2a1118] text-red-200"
-      }`}
-    >
-      <Icon name={toast.ok ? "check" : "alert"} />
-      {toast.msg}
-    </div>
-  ) : null;
+  const node = (
+    <AnimatePresence>
+      {toast && (
+        <motion.div
+          key="toast"
+          variants={toastVariants}
+          initial="initial"
+          animate="animate"
+          exit="exit"
+          role="status"
+          className={`fixed bottom-6 right-6 z-[60] flex items-center gap-2 rounded-xl border px-4 py-3 text-sm shadow-xl ${
+            toast.ok
+              ? "border-emerald-400/20 bg-[#0f2a22] text-emerald-200"
+              : "border-red-400/20 bg-[#2a1118] text-red-200"
+          }`}
+        >
+          <Icon name={toast.ok ? "check" : "alert"} />
+          {toast.msg}
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
   return { node, show };
 }
 

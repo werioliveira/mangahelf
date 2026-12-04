@@ -5,6 +5,7 @@ import {
   API_URL, Badge, Btn, Empty, Field, Icon, Modal, PageHeader, Panel, SearchBox, Segmented, SkeletonTable, Th,
   errMsg, fmtDate, inputCls, useToast, StatCard, type Tone,
 } from "../_components/ui";
+import { Select } from "@/components/Select";
 
 type User = {
   id: string;
@@ -14,6 +15,15 @@ type User = {
   has_vip: boolean;
   vip_expires: string | null;
   created_at: string;
+};
+
+type Role = {
+  id: string;
+  name: string;
+  position: number;
+  system: boolean;
+  permissions: string[];
+  group_id?: string;
 };
 
 const STATUS: Record<string, { label: string; tone: Tone }> = {
@@ -26,7 +36,15 @@ const STATUS: Record<string, { label: string; tone: Tone }> = {
 async function fetchUsers() {
   const res = await fetch(`${API_URL}/admin/users`, { credentials: "include" });
   if (!res.ok) throw new Error("Erro ao carregar usuários");
-  return res.json() as Promise<User[]>;
+  const data = await res.json();
+  return (data.items ?? []) as User[];
+}
+
+async function fetchRoles() {
+  const res = await fetch(`${API_URL}/admin/roles`, { credentials: "include" });
+  if (!res.ok) throw new Error("Erro ao carregar cargos");
+  const data = await res.json();
+  return (data ?? []) as Role[];
 }
 
 async function patchUser(id: string, body: Record<string, unknown>) {
@@ -38,6 +56,26 @@ async function patchUser(id: string, body: Record<string, unknown>) {
   });
   if (!res.ok) throw new Error("Erro ao salvar");
   return res.json();
+}
+
+async function fetchUserRoles(userId: string) {
+  const res = await fetch(`${API_URL}/admin/users/${userId}/roles`, { credentials: "include" });
+  if (!res.ok) throw new Error("Erro ao carregar cargos do usuário");
+  const data = await res.json();
+  return (data.role_ids ?? []) as string[];
+}
+
+async function setUserRoles(userId: string, roleIds: string[]) {
+  const res = await fetch(`${API_URL}/admin/users/${userId}/roles`, {
+    method: "PUT",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ role_ids: roleIds }),
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(text || `Erro ${res.status}`);
+  }
 }
 
 export default function UsersPage() {
@@ -52,6 +90,13 @@ export default function UsersPage() {
   const [saving, setSaving] = useState(false);
   const [toDelete, setToDelete] = useState<User | null>(null);
   const toast = useToast();
+
+  // Roles modal state
+  const [rolesUser, setRolesUser] = useState<User | null>(null);
+  const [rolesList, setRolesList] = useState<Role[]>([]);
+  const [selectedRoleIds, setSelectedRoleIds] = useState<string[]>([]);
+  const [loadingRoles, setLoadingRoles] = useState(false);
+  const [savingRoles, setSavingRoles] = useState(false);
 
   useEffect(() => {
     fetchUsers()
@@ -110,6 +155,40 @@ export default function UsersPage() {
     }
   };
 
+  const openRoles = async (u: User) => {
+    setRolesUser(u);
+    setLoadingRoles(true);
+    try {
+      const [roles, userRoleIds] = await Promise.all([fetchRoles(), fetchUserRoles(u.id)]);
+      setRolesList(roles);
+      setSelectedRoleIds(userRoleIds);
+    } catch (e) {
+      toast.show(errMsg(e, "Erro ao abrir cargos"), false);
+    } finally {
+      setLoadingRoles(false);
+    }
+  };
+
+  const toggleRole = (roleId: string) => {
+    setSelectedRoleIds((prev) =>
+      prev.includes(roleId) ? prev.filter((id) => id !== roleId) : [...prev, roleId]
+    );
+  };
+
+  const saveRoles = async () => {
+    if (!rolesUser) return;
+    setSavingRoles(true);
+    try {
+      await setUserRoles(rolesUser.id, selectedRoleIds);
+      toast.show("Cargos atualizados.");
+      setRolesUser(null);
+    } catch (e) {
+      toast.show(errMsg(e, "Erro ao salvar cargos"), false);
+    } finally {
+      setSavingRoles(false);
+    }
+  };
+
   const newBtn = (
     <Btn onClick={() => toast.show("Cadastro de usuário não implementado.", false)}>
       <Icon name="plus" /> Novo usuário
@@ -122,7 +201,7 @@ export default function UsersPage() {
     <div className="mx-auto max-w-7xl space-y-6">
       <PageHeader
         title="Usuários"
-        subtitle={`${users.length} no catálogo. Controle status e acesso VIP de cada conta.`}
+        subtitle={`${users.length} no catálogo. Controle status, acesso VIP e cargos de cada conta.`}
         action={newBtn}
       />
 
@@ -188,6 +267,14 @@ export default function UsersPage() {
                     <td className="px-5 py-3.5 text-right">
                       <div className="flex items-center justify-end gap-1">
                         <button
+                          onClick={() => openRoles(u)}
+                          aria-label={`Cargos de ${u.email}`}
+                          className="rounded-lg p-2 text-slate-400 hover:bg-white/5 hover:text-white"
+                          title="Gerenciar cargos"
+                        >
+                          <Icon name="layers" />
+                        </button>
+                        <button
                           onClick={() => openEdit(u)}
                           aria-label={`Editar ${u.email}`}
                           className="rounded-lg p-2 text-slate-400 hover:bg-white/5 hover:text-white"
@@ -228,12 +315,14 @@ export default function UsersPage() {
             <input value={editing.email} className={inputCls} readOnly />
           </Field>
           <Field label="Status">
-            <select value={editStatus} onChange={(e) => setEditStatus(e.target.value)} className={inputCls}>
-              <option value="active">Ativo</option>
-              <option value="suspended">Suspenso</option>
-              <option value="banned">Banido</option>
-              <option value="pending_deletion">Pendente de exclusão</option>
-            </select>
+            <div className="w-64">
+              <Select value={editStatus} onChange={(v) => setEditStatus(v ?? "active")} options={[
+                { value: "active", label: "Ativo" },
+                { value: "suspended", label: "Suspenso" },
+                { value: "banned", label: "Banido" },
+                { value: "pending_deletion", label: "Pendente de exclusão" },
+              ]} />
+            </div>
           </Field>
         </Modal>
       )}
@@ -254,6 +343,66 @@ export default function UsersPage() {
           <p className="text-sm text-slate-300">
             Tem certeza que deseja excluir <strong className="text-white">{toDelete.email}</strong>?
           </p>
+        </Modal>
+      )}
+
+      {rolesUser && (
+        <Modal
+          title={`Cargos: ${rolesUser.email}`}
+          onClose={() => setRolesUser(null)}
+          size="lg"
+          footer={
+            <>
+              <Btn variant="ghost" onClick={() => setRolesUser(null)}>Cancelar</Btn>
+              <Btn onClick={saveRoles} disabled={savingRoles}>
+                {savingRoles ? "Salvando…" : "Salvar cargos"}
+              </Btn>
+            </>
+          }
+        >
+          {loadingRoles ? (
+            <div className="flex items-center justify-center py-8">
+              <div className="h-5 w-5 animate-spin rounded-full border-2 border-indigo-400 border-t-transparent" />
+            </div>
+          ) : (
+            <div className="space-y-3 max-h-[50vh] overflow-y-auto">
+              {rolesList.length === 0 ? (
+                <p className="text-sm text-slate-500 text-center py-4">Nenhum cargo disponível.</p>
+              ) : (
+                rolesList.map((role) => (
+                  <label
+                    key={role.id}
+                    className="flex items-center gap-3 rounded-lg border border-white/5 bg-[#111830] p-3 cursor-pointer transition-colors hover:bg-white/[0.03]"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={selectedRoleIds.includes(role.id)}
+                      onChange={() => toggleRole(role.id)}
+                      className="h-4 w-4 rounded border-white/10 bg-[#0b1020] text-indigo-500 focus:ring-indigo-400"
+                    />
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="font-medium text-slate-100 truncate">{role.name}</span>
+                        {role.system && <Badge tone="amber">Sistema</Badge>}
+                        {role.group_id && <Badge tone="gray">Grupo</Badge>}
+                      </div>
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        {role.permissions.length === 0 ? (
+                          <span className="text-xs text-slate-500">—</span>
+                        ) : (
+                          role.permissions.map((p) => (
+                            <Badge key={p} tone="sky" className="text-[10px] px-1.5 py-0.5">
+                              {p}
+                            </Badge>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                  </label>
+                ))
+              )}
+            </div>
+          )}
         </Modal>
       )}
 

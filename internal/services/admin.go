@@ -4,17 +4,23 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log/slog"
 	"strconv"
 	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/mangashelf/mangashelf/internal/audit"
 )
 
 // AdminService oferece operacoes de moderacao para staff/editor.
 type AdminService struct {
-	db *sql.DB
+	db    *sql.DB
+	audit *audit.Service
 }
 
-func NewAdminService(db *sql.DB) *AdminService {
-	return &AdminService{db: db}
+func NewAdminService(db *sql.DB, auditSvc *audit.Service) *AdminService {
+	return &AdminService{db: db, audit: auditSvc}
 }
 
 // IsStaff verifica se o usuario tem permissao de moderacao (qualquer permissao de
@@ -176,10 +182,16 @@ func (s *AdminService) UpdateChapterAdmin(ctx context.Context, chapterID string,
 	sets := []string{}
 	args := []any{}
 	argIdx := 1
+	var publishNow bool
 	if in.State != nil {
 		sets = append(sets, "state=$"+strconv.Itoa(argIdx))
 		args = append(args, *in.State)
 		argIdx++
+		// If state is being set to 'published', also set public_at = now()
+		// (unless it's already set, or we're scheduling)
+		if *in.State == "published" {
+			publishNow = true
+		}
 	}
 	if in.Access != nil {
 		sets = append(sets, "access=$"+strconv.Itoa(argIdx))
@@ -238,6 +250,14 @@ func (s *AdminService) UpdateChapterAdmin(ctx context.Context, chapterID string,
 		argIdx++
 		sets = append(sets, "state='scheduled'")
 	}
+	if publishNow {
+		// Check if public_at is already set
+		var currentPublicAt sql.NullTime
+		_ = s.db.QueryRowContext(ctx, "SELECT public_at FROM chapters WHERE id=$1", chapterID).Scan(&currentPublicAt)
+		if !currentPublicAt.Valid {
+			sets = append(sets, "public_at=now()")
+		}
+	}
 	if len(sets) == 0 {
 		return errors.New("nenhum campo para atualizar")
 	}
@@ -251,6 +271,26 @@ func (s *AdminService) UpdateChapterAdmin(ctx context.Context, chapterID string,
 	query += " WHERE id=$" + strconv.Itoa(argIdx)
 
 	_, err = s.db.ExecContext(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+
+	// If we published, notify followers
+	if publishNow {
+		var seriesID string
+		err = s.db.QueryRowContext(ctx, "SELECT series_id FROM chapters WHERE id=$1", chapterID).Scan(&seriesID)
+		if err == nil && seriesID != "" {
+			// Use a background goroutine to not block the response
+			go func() {
+				// Create a new context for the background operation
+				bgCtx := context.Background()
+				followSvc := NewFollowService(s.db)
+				if err := followSvc.NotifyFollowersOfSeries(bgCtx, seriesID, time.Now()); err != nil {
+					slog.Warn("admin: failed to notify followers after publish", "series_id", seriesID, "err", err)
+				}
+			}()
+		}
+	}
 	return err
 }
 
@@ -258,6 +298,8 @@ func (s *AdminService) UpdateChapterAdmin(ctx context.Context, chapterID string,
 type AdminUser struct {
 	ID         string `json:"id"`
 	Email      string `json:"email"`
+	Username   string `json:"username,omitempty"`
+	Status     string `json:"status"`
 	IsActive   bool   `json:"is_active"`
 	Roles      string `json:"roles,omitempty"`
 	HasVip     bool   `json:"has_vip"`
@@ -289,7 +331,7 @@ func (s *AdminService) ListUsersAdmin(ctx context.Context, cursor string, limit,
 		args = append(args, cursorTime, cursorID)
 		n += 2
 	}
-	query := `SELECT u.id, u.email, u.status,
+	query := `SELECT u.id, u.email, u.username, u.status,
 		       COALESCE(string_agg(DISTINCT rp.permission_key, ','), '') as roles,
 		       CASE WHEN vm.expires_at > now() THEN true ELSE false END as has_vip,
 		       vm.expires_at as vip_expires,
@@ -298,7 +340,7 @@ func (s *AdminService) ListUsersAdmin(ctx context.Context, cursor string, limit,
 		 LEFT JOIN user_roles ur ON ur.user_id = u.id
 		 LEFT JOIN role_permissions rp ON rp.role_id = ur.role_id
 		 LEFT JOIN vip_memberships vm ON vm.user_id = u.id AND vm.expires_at > now()` + where + `
-		 GROUP BY u.id, u.email, u.status, vm.expires_at, u.created_at
+		 GROUP BY u.id, u.email, u.username, u.status, vm.expires_at, u.created_at
 		 ORDER BY u.created_at DESC, u.id DESC`
 	if !hasCursor && offset > 0 {
 		query += " OFFSET $" + itoa(n)
@@ -319,9 +361,10 @@ func (s *AdminService) ListUsersAdmin(ctx context.Context, cursor string, limit,
 		var status string
 		var hasVip sql.NullBool
 		var vipExpires sql.NullTime
-		if err := rows.Scan(&u.ID, &u.Email, &status, &roles, &hasVip, &vipExpires, &u.CreatedAt); err != nil {
+		if err := rows.Scan(&u.ID, &u.Email, &u.Username, &status, &roles, &hasVip, &vipExpires, &u.CreatedAt); err != nil {
 			return nil, "", 0, err
 		}
+		u.Status = status
 		u.IsActive = (status == "active")
 		if roles.Valid {
 			u.Roles = roles.String
@@ -393,4 +436,109 @@ func (s *AdminService) UpdateUserAdmin(ctx context.Context, userID string, in Ad
 
 	_, err = s.db.ExecContext(ctx, query, args...)
 	return err
+}
+
+// GetUserRoles returns the role IDs assigned to a user.
+func (s *AdminService) GetUserRoles(ctx context.Context, userID string) ([]string, error) {
+	var exists bool
+	err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE id=$1)", userID).Scan(&exists)
+	if err != nil {
+		return nil, err
+	}
+	if !exists {
+		return nil, errors.New("usuario nao encontrado")
+	}
+
+	rows, err := s.db.QueryContext(ctx, `SELECT role_id FROM user_roles WHERE user_id = $1`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var roleIDs []string
+	for rows.Next() {
+		var roleID string
+		if err := rows.Scan(&roleID); err != nil {
+			return nil, err
+		}
+		roleIDs = append(roleIDs, roleID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if roleIDs == nil {
+		roleIDs = []string{}
+	}
+	return roleIDs, nil
+}
+
+// SetUserRoles replaces all roles for a user with the provided role IDs.
+func (s *AdminService) SetUserRoles(ctx context.Context, userID string, roleIDs []string, grantedBy string) error {
+	var exists bool
+	err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE id=$1)", userID).Scan(&exists)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return errors.New("usuario nao encontrado")
+	}
+
+	var grantedByUUID *uuid.UUID
+	if grantedBy != "" {
+		id, err := uuid.Parse(grantedBy)
+		if err != nil {
+			return err
+		}
+		grantedByUUID = &id
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	// Delete existing roles
+	_, err = tx.ExecContext(ctx, `DELETE FROM user_roles WHERE user_id = $1`, userID)
+	if err != nil {
+		return err
+	}
+
+	// Insert new roles
+	if len(roleIDs) > 0 {
+		for _, roleID := range roleIDs {
+			// Verify role exists
+			var roleExists bool
+			err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM roles WHERE id = $1)`, roleID).Scan(&roleExists)
+			if err != nil {
+				return err
+			}
+			if !roleExists {
+				return errors.New("role nao encontrado: " + roleID)
+			}
+
+			_, err = tx.ExecContext(ctx,
+				`INSERT INTO user_roles (user_id, role_id, granted_by) VALUES ($1, $2, $3)
+				 ON CONFLICT (user_id, role_id) DO UPDATE SET granted_by = EXCLUDED.granted_by, granted_at = now()`,
+				userID, roleID, grantedByUUID,
+			)
+			if err != nil {
+				return err
+			}
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+
+	if s.audit != nil {
+		var actor *audit.Actor
+		if grantedByUUID != nil {
+			actor = &audit.Actor{ID: *grantedByUUID}
+		}
+		s.audit.Log(ctx, "user.roles.update", actor, audit.Meta{"user_id": userID, "role_ids": roleIDs})
+	}
+
+	return nil
 }

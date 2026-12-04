@@ -14,8 +14,9 @@ import {
   Rows,
   Square,
   X,
+  CheckCircle,
 } from "lucide-react";
-import { recordReadingProgress, fetchReadingProgress } from "@/lib/api";
+import { recordReadingProgress, fetchReadingProgress, usePublicSettings } from "@/lib/api";
 import { useReadingProgress } from "@/lib/hooks/useReadingProgress";
 import ChapterComments from "@/components/ChapterComments";
 
@@ -23,6 +24,8 @@ export type ReaderChapter = { number: number; title: string };
 export type ReaderPage = { number: number; url: string; width: number; height: number };
 
 type Mode = "vertical" | "single";
+type ReaderFitMode = "width" | "height" | "contain";
+type ReadingDirection = "ltr" | "rtl";
 
 type Props = {
   slug: string;
@@ -42,12 +45,31 @@ const segBtn =
 export default function Reader({ slug, seriesId, chapterId, seriesTitle, chapters, chapter, pages }: Props) {
   const router = useRouter();
 
+  const { data } = usePublicSettings();
+  const settings = data?.settings ?? [];
+  const getSetting = (key: string, fallback: string) => {
+    const s = settings.find((x) => x.key === key);
+    return s ? s.value : fallback;
+  };
+  const preloadPages = Number(getSetting("preload_pages", "3")) || 3;
+
+  const readerFitMode: ReaderFitMode =
+    ["width", "height", "contain"].includes(getSetting("reader_fit_mode", "width") as ReaderFitMode)
+      ? (getSetting("reader_fit_mode", "width") as ReaderFitMode)
+      : "width";
+  const readingDirection: ReadingDirection =
+    ["ltr", "rtl"].includes(getSetting("reading_direction", "ltr") as ReadingDirection)
+      ? (getSetting("reading_direction", "ltr") as ReadingDirection)
+      : "ltr";
+
   const [mode, setMode] = useState<Mode>("vertical");
   const [pageIndex, setPageIndex] = useState(0);
   const [progress, setProgress] = useState(0);
   const [showTopBtn, setShowTopBtn] = useState(false);
   const [listOpen, setListOpen] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
+  const [showNextChapterToast, setShowNextChapterToast] = useState(false);
+  const toastShownRef = useRef(false);
 
   const sorted = useMemo(
     () => [...chapters].sort((a, b) => a.number - b.number),
@@ -58,6 +80,23 @@ export default function Reader({ slug, seriesId, chapterId, seriesTitle, chapter
   const next =
     chapterIndex >= 0 && chapterIndex < sorted.length - 1 ? sorted[chapterIndex + 1] : null;
   const totalChapters = sorted.length;
+  const isLastPage = currentPage === pages.length;
+  const isChapterFinished = isLastPage && pages.length > 0;
+
+  const fitHeight = `max-h-[calc(100dvh-10rem)]`;
+  const verticalFitClass =
+    readerFitMode === "height"
+      ? `h-[calc(100dvh-10rem)] w-auto`
+      : readerFitMode === "contain"
+        ? `max-w-full h-auto w-auto ${fitHeight}`
+        : "h-auto w-full";
+  const singleFitClass =
+    readerFitMode === "height"
+      ? `h-[calc(100dvh-10rem)] w-auto`
+      : readerFitMode === "contain"
+        ? `max-w-full h-auto w-auto ${fitHeight}`
+        : "w-full h-auto";
+
 
   const goToChapter = (n: number) => {
     setListOpen(false);
@@ -113,12 +152,15 @@ export default function Reader({ slug, seriesId, chapterId, seriesTitle, chapter
   useEffect(() => {
     if (mode !== "single") return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "ArrowRight") setPageIndex((p) => Math.min(pages.length - 1, p + 1));
-      if (e.key === "ArrowLeft") setPageIndex((p) => Math.max(0, p - 1));
+      const isRtl = readingDirection === "rtl";
+      if (e.key === (isRtl ? "ArrowLeft" : "ArrowRight"))
+        setPageIndex((p) => Math.min(pages.length - 1, p + 1));
+      if (e.key === (isRtl ? "ArrowRight" : "ArrowLeft"))
+        setPageIndex((p) => Math.max(0, p - 1));
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [mode, pages.length]);
+  }, [mode, pages.length, readingDirection]);
 
   // Close the chapter list on Escape
   useEffect(() => {
@@ -129,6 +171,44 @@ export default function Reader({ slug, seriesId, chapterId, seriesTitle, chapter
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [listOpen]);
+
+  // Preload pages based on preload_pages setting
+  useEffect(() => {
+    if (pages.length === 0) return;
+    if (mode === "vertical") {
+      // In vertical mode, preload around current viewport
+      const total = pages.length;
+      const start = Math.max(0, currentPage - 1 - preloadPages);
+      const end = Math.min(total, currentPage + preloadPages);
+      for (let i = start; i < end; i++) {
+        const img = new Image();
+        img.src = pages[i].url;
+      }
+    } else {
+      // In single mode, preload next N pages
+      const total = pages.length;
+      const start = pageIndex;
+      const end = Math.min(total, pageIndex + 1 + preloadPages);
+      for (let i = start; i < end; i++) {
+        const img = new Image();
+        img.src = pages[i].url;
+      }
+    }
+  }, [mode, pages, currentPage, pageIndex, preloadPages]);
+
+  // Show next chapter toast when chapter is finished
+  useEffect(() => {
+    if (isChapterFinished && next && !toastShownRef.current) {
+      toastShownRef.current = true;
+      setShowNextChapterToast(true);
+      const timer = setTimeout(() => setShowNextChapterToast(false), 8000);
+      return () => clearTimeout(timer);
+    }
+    // Reset toastShownRef when chapter changes or not finished
+    if (!isChapterFinished) {
+      toastShownRef.current = false;
+    }
+  }, [isChapterFinished, next, chapter.number]);
 
   return (
     <div className="min-h-screen bg-background text-foreground">
@@ -233,7 +313,7 @@ export default function Reader({ slug, seriesId, chapterId, seriesTitle, chapter
       </header>
 
       {/* Reader content */}
-      <main className="mx-auto max-w-3xl px-2 pb-28 pt-4 sm:px-4 sm:pb-10">
+      <main className="mx-auto max-w-3xl px-2 pb-28 pt-4 sm:px-4 sm:pb-10" dir={readingDirection}>
         {pages.length === 0 ? (
           <div className="rounded-xl border border-dashed border-border px-6 py-16 text-center text-sm text-muted-foreground">
             Este capítulo não tem páginas disponíveis.
@@ -248,7 +328,7 @@ export default function Reader({ slug, seriesId, chapterId, seriesTitle, chapter
                 width={p.width || 800}
                 height={p.height || 1216}
                 loading={i === 0 ? "eager" : "lazy"}
-                className="block h-auto w-full"
+                className={`block ${verticalFitClass}`}
               />
             ))}
           </div>
@@ -259,7 +339,7 @@ export default function Reader({ slug, seriesId, chapterId, seriesTitle, chapter
               alt={`Página ${pageIndex + 1}`}
               width={pages[pageIndex]?.width || 800}
               height={pages[pageIndex]?.height || 1216}
-              className="h-auto max-h-[calc(100vh-10rem)] w-auto bg-card"
+              className={`${singleFitClass} bg-card`}
             />
             <div className="mt-3 flex items-center gap-3">
               <button
@@ -389,6 +469,34 @@ export default function Reader({ slug, seriesId, chapterId, seriesTitle, chapter
           onClose={() => setListOpen(false)}
         />
       )}
+
+      {/* Next chapter toast */}
+      {showNextChapterToast && next && (
+        <div
+          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 animate-slide-up"
+          role="status"
+          aria-live="polite"
+        >
+          <div className="flex items-center gap-3 px-4 py-3 bg-card border border-border rounded-xl shadow-lg max-w-md">
+            <div className="flex-shrink-0 p-1.5 bg-emerald-100 dark:bg-emerald-900/30 rounded-full">
+              <CheckCircle className="h-5 w-5 text-emerald-500" />
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-medium text-foreground">Capítulo concluído</p>
+              <p className="text-xs text-muted-foreground truncate">
+                Pronto para o próximo: Cap. {next.number} — {next.title}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => goToChapter(next.number)}
+              className="flex-shrink-0 btnPrimary text-sm px-3 py-1.5"
+            >
+              Próximo capítulo
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -397,6 +505,8 @@ const btnSecondary =
   "inline-flex h-9 items-center justify-center gap-1 rounded-lg border border-border bg-secondary px-3 text-sm font-medium text-foreground transition-colors hover:bg-secondary/70 disabled:pointer-events-none disabled:opacity-30";
 const btnGhost =
   "inline-flex h-9 items-center justify-center rounded-lg px-3 text-sm font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground";
+const btnPrimary =
+  "inline-flex h-9 items-center justify-center gap-1 rounded-lg bg-primary px-3 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:pointer-events-none disabled:opacity-30";
 
 function ChapterListSheet({
   chapters,

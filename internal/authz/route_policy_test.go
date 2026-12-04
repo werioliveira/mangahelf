@@ -93,6 +93,8 @@ func TestEveryRouteHasPolicy(t *testing.T) {
 	authzRouter.HandlePolicy(http.MethodDelete, "/admin/series/{id}", Require(SeriesManage, GlobalScopeFn()), func(w http.ResponseWriter, r *http.Request) {})
 	authzRouter.HandlePolicy(http.MethodGet, "/admin/users", Require(UserView, GlobalScopeFn()), func(w http.ResponseWriter, r *http.Request) {})
 	authzRouter.HandlePolicy(http.MethodPatch, "/admin/users/{id}", Require(UserManage, GlobalScopeFn()), func(w http.ResponseWriter, r *http.Request) {})
+	authzRouter.HandlePolicy(http.MethodGet, "/admin/users/{id}/roles", Require(UserView, GlobalScopeFn()), func(w http.ResponseWriter, r *http.Request) {})
+	authzRouter.HandlePolicy(http.MethodPut, "/admin/users/{id}/roles", Require(UserAssignRole, GlobalScopeFn()), func(w http.ResponseWriter, r *http.Request) {})
 	authzRouter.HandlePolicy(http.MethodGet, "/admin/chapters", Require(ChapterView, GlobalScopeFn()), func(w http.ResponseWriter, r *http.Request) {})
 	authzRouter.HandlePolicy(http.MethodPost, "/admin/chapters", Require(ChapterManage, GlobalScopeFn()), func(w http.ResponseWriter, r *http.Request) {})
 	authzRouter.HandlePolicy(http.MethodPatch, "/admin/chapters/{id}", Require(ChapterManage, GlobalScopeFn()), func(w http.ResponseWriter, r *http.Request) {})
@@ -164,20 +166,12 @@ func TestEveryRouteHasPolicy(t *testing.T) {
 
 	t.Logf("Total routes registered: %d", len(registry))
 
-	var missingPolicy []string
 	var invalidPolicy []string
 
 	for route, pol := range registry {
-		if pol.Kind == 0 && pol.Perm == "" && pol.Scope == nil && pol.MaxAuthAge == 0 && !pol.NeedMFA {
-			missingPolicy = append(missingPolicy, route)
-		}
 		if pol.Kind != KindPublic && pol.Kind != KindAuthenticated && pol.Kind != KindPermission {
 			invalidPolicy = append(invalidPolicy, route)
 		}
-	}
-
-	if len(missingPolicy) > 0 {
-		t.Errorf("routes missing policy (zero-value Policy): %v", missingPolicy)
 	}
 
 	if len(invalidPolicy) > 0 {

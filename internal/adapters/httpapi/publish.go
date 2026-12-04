@@ -4,20 +4,24 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/mangashelf/mangashelf/internal/authz"
 	"github.com/mangashelf/mangashelf/internal/services"
+	"log/slog"
 )
 
 type PublishHandler struct {
 	chapterSvc *services.ChapterService
+	followSvc  *services.FollowService
+	webhookSvc *services.WebhookService
 	db         *sql.DB
 }
 
-func NewPublishHandler(chapterSvc *services.ChapterService, db *sql.DB) *PublishHandler {
-	return &PublishHandler{chapterSvc: chapterSvc, db: db}
+func NewPublishHandler(chapterSvc *services.ChapterService, followSvc *services.FollowService, webhookSvc *services.WebhookService, db *sql.DB) *PublishHandler {
+	return &PublishHandler{chapterSvc: chapterSvc, followSvc: followSvc, webhookSvc: webhookSvc, db: db}
 }
 
 func (h *PublishHandler) RegisterRoutes(r *authz.Router) {
@@ -85,6 +89,27 @@ func (h *PublishHandler) publishChapter(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	// Notify followers of the series about the new chapter
+	if h.followSvc != nil && ch.SeriesID != "" {
+		now := time.Now()
+		if err := h.followSvc.NotifyFollowersOfSeries(r.Context(), ch.SeriesID, now); err != nil {
+			slog.Warn("failed to notify followers", "series_id", ch.SeriesID, "err", err)
+		}
+	}
+	// Dispatch webhook for chapter.published
+	if h.webhookSvc != nil && ch.SeriesID != "" {
+		data := map[string]any{
+			"chapter_id":   ch.ID,
+			"series_id":    ch.SeriesID,
+			"number":       ch.Number,
+			"title":        ch.Title,
+			"public_at":    ch.PublicAt,
+			"series_title": ch.SeriesTitle,
+		}
+		if err := h.webhookSvc.DispatchWebhookAsync(r.Context(), services.WebhookEventChapterPublished, data); err != nil {
+			slog.Warn("failed to dispatch webhook", "series_id", ch.SeriesID, "err", err)
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"id": ch.ID, "state": ch.State, "public_at": ch.PublicAt})
 }
 
@@ -120,6 +145,39 @@ func (h *PublishHandler) publishBatch(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
+	}
+	// Notify followers for each series that had chapters published
+	if h.followSvc != nil {
+		seriesNotified := make(map[string]bool)
+		now := time.Now()
+		for _, ch := range published {
+			if ch.SeriesID != "" && !seriesNotified[ch.SeriesID] {
+				if err := h.followSvc.NotifyFollowersOfSeries(r.Context(), ch.SeriesID, now); err != nil {
+					slog.Warn("failed to notify followers", "series_id", ch.SeriesID, "err", err)
+				}
+				seriesNotified[ch.SeriesID] = true
+			}
+		}
+	}
+	// Dispatch webhook for chapter.published for each series
+	if h.webhookSvc != nil {
+		seriesNotified := make(map[string]bool)
+		for _, ch := range published {
+			if ch.SeriesID != "" && !seriesNotified[ch.SeriesID] {
+				data := map[string]any{
+					"chapter_id":   ch.ID,
+					"series_id":    ch.SeriesID,
+					"number":       ch.Number,
+					"title":        ch.Title,
+					"public_at":    ch.PublicAt,
+					"series_title": ch.SeriesTitle,
+				}
+				if err := h.webhookSvc.DispatchWebhookAsync(r.Context(), services.WebhookEventChapterPublished, data); err != nil {
+					slog.Warn("failed to dispatch webhook", "series_id", ch.SeriesID, "err", err)
+				}
+				seriesNotified[ch.SeriesID] = true
+			}
+		}
 	}
 	out := make([]map[string]any, len(published))
 	for i, ch := range published {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -11,6 +12,41 @@ import (
 )
 
 var ErrAuditFailed = errors.New("audit: failed to log")
+
+type AuditEntry struct {
+	ID         uuid.UUID  `json:"id"`
+	ActorID    *uuid.UUID `json:"actor_id"`
+	Action     string     `json:"action"`
+	TargetType *string    `json:"target_type"`
+	TargetID   *string    `json:"target_id"`
+	CreatedAt  time.Time  `json:"created_at"`
+}
+
+func (s *Service) List(ctx context.Context, limit int) ([]AuditEntry, error) {
+	if limit < 1 {
+		limit = 50
+	}
+	rows, err := s.db.Query(ctx,
+		`SELECT id, actor_id, action, target_type, target_id, created_at
+		 FROM audit_log ORDER BY created_at DESC LIMIT $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	entries := make([]AuditEntry, 0)
+	for rows.Next() {
+		var e AuditEntry
+		if err := rows.Scan(&e.ID, &e.ActorID, &e.Action, &e.TargetType, &e.TargetID, &e.CreatedAt); err != nil {
+			return nil, err
+		}
+		entries = append(entries, e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return entries, nil
+}
 
 type Service struct {
 	db *pgxpool.Pool
