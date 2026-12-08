@@ -1,0 +1,120 @@
+services:
+  postgres:
+    image: postgres:16
+    profiles: ["postgres"]
+    environment:
+      POSTGRES_USER: mangashelf
+      POSTGRES_PASSWORD: mangashelf
+      POSTGRES_DB: mangashelf
+    ports: ["5432:5432"]
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+
+  meilisearch:
+    image: getmeili/meilisearch:latest
+    profiles: ["meilisearch"]
+    ports: ["7700:7700"]
+    environment:
+      MEILI_MASTER_KEY: mude-em-producao
+    volumes: ["meilisearch_data:/meili_data"]
+
+  redis:
+    image: redis:7-alpine
+    profiles: ["redis", "worker"]
+    ports: ["6379:6379"]
+
+  imgproxy:
+    image: darthsim/imgproxy:v3
+    profiles: ["imgproxy"]
+    ports: ["8081:8080"]
+    environment:
+      IMGPROXY_BIND: ":8080"
+      IMGPROXY_LOCAL_FILESYSTEM_ROOT: /data
+      IMGPROXY_USE_ETAG: "true"
+      IMGPROXY_SEND_CORS_HEADER: "true"
+    volumes: ["imgproxy_data:/data"]
+
+  # Storage S3-compatível (SeaweedFS). Em produção use R2, B2, Garage ou SeaweedFS.
+  # Apenas o gateway S3 (9000) é exposto ao host; master e volume ficam internos.
+  seaweed-master:
+    image: chrislusf/seaweedfs:latest
+    profiles: ["s3"]
+    command: >-
+      master -ip=0.0.0.0 -ip.bind=0.0.0.0 -port=9333
+      -volumeSizeLimitMB=256 -defaultReplication=001
+    ports: ["9333:9333"]
+    volumes: ["seaweed_master:/data"]
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "9333"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+  seaweed-volume:
+    image: chrislusf/seaweedfs:latest
+    profiles: ["s3"]
+    command: >-
+      volume -ip=0.0.0.0 -ip.bind=0.0.0.0 -port=8080
+      -mserver=seaweed-master:9333 -dir=/data -max=8
+    volumes: ["seaweed_volume:/data"]
+    depends_on:
+      seaweed-master:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "8080"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+  seaweed-filer:
+    image: chrislusf/seaweedfs:latest
+    profiles: ["s3"]
+    command: >-
+      filer -ip=0.0.0.0 -ip.bind=0.0.0.0 -port=8888 -master=seaweed-master:9333
+     
+    ports: ["8888:8888"]
+    volumes: ["seaweed_filer:/data"]
+    depends_on:
+      seaweed-master:
+        condition: service_healthy
+      seaweed-volume:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "8888"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+  seaweed-s3:
+    image: chrislusf/seaweedfs:latest
+    profiles: ["s3"]
+    command: >-
+      s3 -ip=0.0.0.0 -ip.bind=0.0.0.0 -port=8333
+      -filer=seaweed-filer:8888
+      -allowedOrigins=http://localhost:3000,http://localhost:8080
+    environment:
+      - AWS_ACCESS_KEY_ID=mangashelf
+      - AWS_SECRET_ACCESS_KEY=mangashelf123
+      - WEED_S3_SSE_KEK_PASSPHRASE=mangashelf-sse-key
+    ports: ["9000:8333"]
+    volumes:
+      - ./security.toml:/etc/seaweedfs/security.toml:ro
+    depends_on:
+      seaweed-filer:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "8333"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+volumes:
+  pgdata:
+  meilisearch_data:
+  seaweed_master:
+  seaweed_volume:
+  imgproxy_data:
+  seaweed_filer:

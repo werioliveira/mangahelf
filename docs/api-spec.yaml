@@ -1,0 +1,4007 @@
+openapi: 3.0.3
+info:
+  title: MangaShelf API
+  version: "1.0.0"
+  description: |
+    Especificação OpenAPI 3.0 da API REST do MangaShelf, gerada a partir dos handlers
+    em `internal/adapters/httpapi/`. Serve de contrato fonte-de-verdade para frontend web,
+    app mobile e clientes de terceiros.
+
+    Autenticação: sessão via cookie (`credentials: include`). Endpoints marcados com
+    `security: [{} ]` exigem sessão ativa. Endpoints `Public` não exigem autenticação.
+    Alguns admin exigem permissões RBAC específicas (indicadas no campo `x-required-perm`).
+
+servers:
+  - url: http://localhost:3000
+    description: Desenvolvimento local
+  - url: https://api.mangashelf.local
+    description: Produção (exemplo)
+
+tags:
+  - name: auth
+    description: Autenticação, sessões, MFA e setup inicial
+  - name: users
+    description: Gestão de usuários e sessões
+  - name: series
+    description: Catálogo de séries (público e admin)
+  - name: chapters
+    description: Capítulos e leitor
+  - name: reader
+    description: Páginas e imagens do leitor
+  - name: search
+    description: Busca, filtros e ranking
+  - name: favorites
+    description: Favoritos do usuário
+  - name: reading
+    description: Histórico e progresso de leitura
+  - name: follows
+    description: Seguir séries e notificações
+  - name: rating
+    description: Avaliações de séries
+  - name: comments
+    description: Comentários de capítulos
+  - name: vip
+    description: Planos, vouchers, cupons, assinaturas e pedidos VIP
+  - name: settings
+    description: Configurações do CMS (público e admin)
+  - name: roles
+    description: Funções e permissões (RBAC)
+  - name: tags
+    description: Tags de conteúdo e gêneros
+  - name: uploads
+    description: Uploads em lote (batches) de capítulos
+  - name: publish
+    description: Publicação de capítulos e lotes
+  - name: audit
+    description: Log de auditoria
+  - name: webhooks
+    description: Webhooks de eventos e pagamento
+  - name: payments
+    description: Webhooks de pagamento (Mercado Pago, Asaas)
+  - name: rss
+    description: Feeds RSS
+  - name: recommendations
+    description: Recomendações personalizadas e similares
+
+paths:
+  # ============================================================================
+  # AUTH
+  # ============================================================================
+  /auth/register:
+    post:
+      tags: [auth]
+      summary: Registrar novo usuário
+      operationId: authRegister
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                  minLength: 12
+      responses:
+        '201':
+          description: Usuário criado e sessão iniciada
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user_id:
+                    type: string
+                    format: uuid
+                  email:
+                    type: string
+        '400':
+          description: Corpo inválido ou senha curta
+        '500':
+          description: Erro interno
+
+  /auth/login:
+    post:
+      tags: [auth]
+      summary: Fazer login
+      operationId: authLogin
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+      responses:
+        '200':
+          description: Login efetuado, sessão criada
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user_id:
+                    type: string
+                    format: uuid
+                  email:
+                    type: string
+        '401':
+          description: Credenciais inválidas
+        '500':
+          description: Erro ao criar sessão
+
+  /auth/logout:
+    post:
+      tags: [auth]
+      summary: Encerrar sessão atual
+      operationId: authLogout
+      security: [{}]
+      responses:
+        '204':
+          description: Sessão encerrada
+        '500':
+          description: Erro ao encerrar sessão
+
+  /auth/me:
+    get:
+      tags: [auth, users]
+      summary: Dados do usuário autenticado
+      operationId: authMe
+      security: [{}]
+      responses:
+        '200':
+          description: Usuário autenticado
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user_id:
+                    type: string
+                    format: uuid
+        '401':
+          description: Não autenticado
+
+  /auth/sessions:
+    get:
+      tags: [users]
+      summary: Listar sessões ativas do usuário
+      operationId: listSessions
+      security: [{}]
+      responses:
+        '200':
+          description: Lista de sessões
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sessions:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Session'
+        '401':
+          description: Não autenticado
+
+  /auth/sessions/{id}/revoke:
+    post:
+      tags: [users]
+      summary: Revogar uma sessão específica
+      operationId: revokeSession
+      security: [{}]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Sessão revogada
+        '400':
+          description: ID de sessão inválido
+        '401':
+          description: Não autenticado
+        '403':
+          description: Não autorizado (sessão não pertence ao usuário)
+        '404':
+          description: Sessão não encontrada
+
+  /auth/sessions/revoke-others:
+    post:
+      tags: [users]
+      summary: Revogar todas as outras sessões do usuário
+      operationId: revokeOthersSessions
+      security: [{}]
+      responses:
+        '204':
+          description: Outras sessões revogadas
+        '401':
+          description: Não autenticado
+
+  /auth/mfa/totp/begin:
+    post:
+      tags: [auth]
+      summary: Iniciar TOTP (não implementado)
+      operationId: mfaTotpBegin
+      security: [{}]
+      responses:
+        '501':
+          description: Não implementado
+
+  /auth/mfa/totp/confirm:
+    post:
+      tags: [auth]
+      summary: Confirmar TOTP (não implementado)
+      operationId: mfaTotpConfirm
+      security: [{}]
+      responses:
+        '501':
+          description: Não implementado
+
+  /auth/mfa/verify:
+    post:
+      tags: [auth]
+      summary: Verificar TOTP (não implementado)
+      operationId: mfaVerify
+      security: [{}]
+      responses:
+        '501':
+          description: Não implementado
+
+  /auth/reauth:
+    post:
+      tags: [auth]
+      summary: Reautenticação (não implementado)
+      operationId: reauth
+      security: [{}]
+      responses:
+        '501':
+          description: Não implementado
+
+  /setup/status:
+    get:
+      tags: [auth]
+      summary: Verificar se o setup inicial é necessário
+      operationId: setupStatus
+      security: []
+      responses:
+        '200':
+          description: Status do setup
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  needs_setup:
+                    type: boolean
+
+  /setup:
+    post:
+      tags: [auth]
+      summary: Executar setup inicial (criar owner)
+      operationId: setup
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, email, username, password]
+              properties:
+                token:
+                  type: string
+                email:
+                  type: string
+                  format: email
+                username:
+                  type: string
+                password:
+                  type: string
+                  minLength: 12
+      responses:
+        '201':
+          description: Owner criado e sessão iniciada
+        '400':
+          description: Dados inválidos
+        '401':
+          description: Token inválido ou expirado
+        '404':
+          description: Setup não disponível (já existe owner)
+
+  # ============================================================================
+  # SERIES (público)
+  # ============================================================================
+  /series:
+    get:
+      tags: [series]
+      summary: Listar séries com filtros
+      operationId: listSeries
+      security: []
+      parameters:
+        - in: query
+          name: public_only
+          schema:
+            type: boolean
+          description: Apenas séries públicas
+        - in: query
+          name: q
+          schema:
+            type: string
+          description: Termo de busca
+        - in: query
+          name: type
+          schema:
+            type: string
+            enum: [manga, manhwa, manhua]
+          description: Tipo da série
+        - in: query
+          name: status
+          schema:
+            type: string
+            enum: [ongoing, completed, hiatus, cancelled]
+          description: Status de publicação
+        - in: query
+          name: access
+          schema:
+            type: string
+            enum: [public, vip_only, early_access]
+          description: Nível de acesso
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - in: query
+          name: offset
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        '200':
+          description: Lista paginada de séries
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Series'
+                  total:
+                    type: integer
+                  limit:
+                    type: integer
+                  offset:
+                    type: integer
+
+  /series/{id}:
+    get:
+      tags: [series]
+      summary: Obter série por ID
+      operationId: getSeries
+      security: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Série encontrada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Series'
+        '404':
+          description: Série não encontrada
+
+  /series/by-slug/{slug}:
+    get:
+      tags: [series]
+      summary: Obter série por slug
+      operationId: getSeriesBySlug
+      security: []
+      parameters:
+        - in: path
+          name: slug
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Série encontrada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Series'
+        '404':
+          description: Série não encontrada ou não publicada
+
+  # ============================================================================
+  # SERIES (admin)
+  # ============================================================================
+  /admin/series:
+    get:
+      tags: [series]
+      summary: Listar séries (admin)
+      operationId: adminListSeries
+      security: [{}]
+      x-required-perm: SeriesView
+      parameters:
+        - in: query
+          name: cursor
+          schema:
+            type: string
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 50
+            maximum: 200
+        - in: query
+          name: offset
+          schema:
+            type: integer
+            default: 0
+      responses:
+        '200':
+          description: Lista paginada de séries (admin)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Series'
+                  next_cursor:
+                    type: string
+                  total:
+                    type: integer
+
+    post:
+      tags: [series]
+      summary: Criar série (admin)
+      operationId: adminCreateSeries
+      security: [{}]
+      x-required-perm: SeriesManage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateSeriesInput'
+      responses:
+        '201':
+          description: Série criada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Series'
+        '400':
+          description: Corpo inválido
+
+  /admin/series/{id}:
+    patch:
+      tags: [series]
+      summary: Atualizar série (admin)
+      operationId: adminUpdateSeries
+      security: [{}]
+      x-required-perm: SeriesManage
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateSeriesInput'
+      responses:
+        '200':
+          description: Série atualizada
+        '400':
+          description: Corpo inválido
+
+    delete:
+      tags: [series]
+      summary: Excluir série (admin)
+      operationId: adminDeleteSeries
+      security: [{}]
+      x-required-perm: SeriesManage
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Série excluída
+
+  # ============================================================================
+  # CHAPTERS (público)
+  # ============================================================================
+  /chapters:
+    get:
+      tags: [chapters]
+      summary: Listar capítulos de uma série
+      operationId: listChapters
+      security: []
+      parameters:
+        - in: query
+          name: series_id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Lista de capítulos
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Chapter'
+
+  /chapters/{id}:
+    get:
+      tags: [chapters]
+      summary: Obter capítulo por ID
+      operationId: getChapter
+      security: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Capítulo encontrado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Chapter'
+        '404':
+          description: Capítulo não encontrado
+
+  /chapters/lookup:
+    get:
+      tags: [chapters]
+      summary: Buscar capítulo por série e número
+      operationId: lookupChapter
+      security: []
+      parameters:
+        - in: query
+          name: series_slug
+          required: true
+          schema:
+            type: string
+        - in: query
+          name: number
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Capítulo encontrado
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                  series_id:
+                    type: string
+                  number:
+                    type: number
+                  title:
+                    type: string
+                  state:
+                    type: string
+                  access:
+                    type: string
+                  public_at:
+                    type: string
+                    format: date-time
+
+  # ============================================================================
+  # CHAPTERS (admin)
+  # ============================================================================
+  /admin/chapters:
+    get:
+      tags: [chapters]
+      summary: Listar capítulos (admin)
+      operationId: adminListChapters
+      security: [{}]
+      x-required-perm: ChapterView
+      parameters:
+        - in: query
+          name: series_id
+          schema:
+            type: string
+        - in: query
+          name: state
+          schema:
+            type: string
+        - in: query
+          name: cursor
+          schema:
+            type: string
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 50
+            maximum: 200
+        - in: query
+          name: offset
+          schema:
+            type: integer
+            default: 0
+      responses:
+        '200':
+          description: Lista paginada de capítulos (admin)
+
+    post:
+      tags: [chapters]
+      summary: Criar capítulo (admin)
+      operationId: adminCreateChapter
+      security: [{}]
+      x-required-perm: ChapterManage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateChapterInput'
+      responses:
+        '201':
+          description: Capítulo criado
+        '400':
+          description: Corpo inválido
+
+  /admin/chapters/{id}:
+    patch:
+      tags: [chapters]
+      summary: Atualizar capítulo (admin)
+      operationId: adminUpdateChapter
+      security: [{}]
+      x-required-perm: ChapterManage
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminChapterUpdate'
+      responses:
+        '204':
+          description: Capítulo atualizado
+        '404':
+          description: Capítulo não encontrado
+        '409':
+          description: Conflito de numeração
+
+    delete:
+      tags: [chapters]
+      summary: Excluir capítulo (admin)
+      operationId: adminDeleteChapter
+      security: [{}]
+      x-required-perm: ChapterManage
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Capítulo excluído
+
+  /admin/chapters/bulk:
+    post:
+      tags: [chapters]
+      summary: Ação em lote em capítulos (delete|publish|unpublish)
+      operationId: adminBulkChapters
+      security: [{}]
+      x-required-perm: ChapterManage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ids, action]
+              properties:
+                ids:
+                  type: array
+                  items:
+                    type: string
+                action:
+                  type: string
+                  enum: [delete, publish, unpublish]
+      responses:
+        '200':
+          description: Resultado do lote
+
+  # ============================================================================
+  # READER
+  # ============================================================================
+  /chapters/{id}/pages:
+    get:
+      tags: [reader]
+      summary: Listar páginas de um capítulo
+      operationId: getChapterPages
+      security: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - in: query
+          name: variant
+          schema:
+            type: string
+            default: full
+            enum: [full, thumb]
+      responses:
+        '200':
+          description: Lista de páginas com URLs de imagem
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PageResponse'
+        '403':
+          description: Acesso negado (VIP/early)
+        '404':
+          description: Capítulo não encontrado
+
+  /api/pages:
+    get:
+      tags: [reader]
+      summary: Servir imagem de página por storage key
+      operationId: servePageImage
+      security: []
+      parameters:
+        - in: query
+          name: key
+          required: true
+          schema:
+            type: string
+          description: Storage key da imagem
+      responses:
+        '200':
+          description: Imagem da página
+          content:
+            image/*:
+              schema:
+                type: string
+                format: binary
+        '404':
+          description: Imagem não encontrada
+
+  # ============================================================================
+  # SEARCH
+  # ============================================================================
+  /search:
+    get:
+      tags: [search]
+      summary: Buscar séries
+      operationId: searchSeries
+      security: []
+      parameters:
+        - in: query
+          name: q
+          schema:
+            type: string
+          description: Termo de busca
+        - in: query
+          name: genre
+          schema:
+            type: string
+          description: Gênero/demografia
+        - in: query
+          name: content_genre
+          schema:
+            type: string
+          description: Gênero de conteúdo da série
+        - in: query
+          name: type
+          schema:
+            type: string
+            enum: [manga, manhwa, manhua]
+        - in: query
+          name: status
+          schema:
+            type: string
+            enum: [ongoing, completed, hiatus, cancelled]
+        - in: query
+          name: access
+          schema:
+            type: string
+            enum: [public, vip_only, early_access]
+        - in: query
+          name: sort
+          schema:
+            type: string
+            enum: [relevance, views, rating, updated]
+        - in: query
+          name: tag
+          schema:
+            type: string
+          description: Slug da tag
+        - in: query
+          name: genre_slugs
+          schema:
+            type: string
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 20
+            maximum: 100
+        - in: query
+          name: offset
+          schema:
+            type: integer
+            default: 0
+        - in: query
+          name: cursor
+          schema:
+            type: string
+        - in: query
+          name: public_only
+          schema:
+            type: boolean
+      responses:
+        '200':
+          description: Resultados da busca
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  query:
+                    type: string
+                  limit:
+                    type: integer
+                  offset:
+                    type: integer
+                  total:
+                    type: integer
+                  next_cursor:
+                    type: string
+                  results:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/SearchSeriesResult'
+
+  /filters:
+    get:
+      tags: [search]
+      summary: Opções de filtro disponíveis
+      operationId: listFilters
+      security: []
+      responses:
+        '200':
+          description: Opções de filtro
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  types:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/FilterOption'
+                  statuses:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/FilterOption'
+                  accesses:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/FilterOption'
+                  genres:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/FilterOption'
+                  sortOptions:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/FilterOption'
+
+  # ============================================================================
+  # RANKING
+  # ============================================================================
+  /ranking:
+    get:
+      tags: [search]
+      summary: Ranking de séries
+      operationId: getRanking
+      security: []
+      parameters:
+        - in: query
+          name: period
+          schema:
+            type: string
+            default: weekly
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 50
+      responses:
+        '200':
+          description: Lista de ranking
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  period:
+                    type: string
+                  total:
+                    type: integer
+                  results:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Series'
+
+  # ============================================================================
+  # FAVORITES
+  # ============================================================================
+  /favorites:
+    get:
+      tags: [favorites]
+      summary: Listar séries favoritas
+      operationId: listFavorites
+      security: [{}]
+      responses:
+        '200':
+          description: Séries favoritas
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Series'
+        '401':
+          description: Não autenticado
+
+    post:
+      tags: [favorites]
+      summary: Adicionar série aos favoritos
+      operationId: addFavorite
+      security: [{}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [series_id]
+              properties:
+                series_id:
+                  type: string
+                  format: uuid
+      responses:
+        '204':
+          description: Adicionado aos favoritos
+        '401':
+          description: Não autenticado
+        '404':
+          description: Série ou usuário não encontrado
+
+  /favorites/{series_id}:
+    delete:
+      tags: [favorites]
+      summary: Remover série dos favoritos
+      operationId: removeFavorite
+      security: [{}]
+      parameters:
+        - in: path
+          name: series_id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Removido dos favoritos
+        '401':
+          description: Não autenticado
+
+  # ============================================================================
+  # FOLLOWS / NOTIFICATIONS
+  # ============================================================================
+  /me/follows/{series_id}:
+    post:
+      tags: [follows]
+      summary: Seguir uma série
+      operationId: followSeries
+      security: [{}]
+      parameters:
+        - in: path
+          name: series_id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Seguindo a série
+        '401':
+          description: Não autenticado
+        '404':
+          description: Série não encontrada
+
+    delete:
+      tags: [follows]
+      summary: Deixar de seguir uma série
+      operationId: unfollowSeries
+      security: [{}]
+      parameters:
+        - in: path
+          name: series_id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Deixou de seguir
+        '401':
+          description: Não autenticado
+
+  /me/follows:
+    get:
+      tags: [follows]
+      summary: Listar séries seguidas
+      operationId: listFollows
+      security: [{}]
+      parameters:
+        - in: query
+          name: cursor
+          schema:
+            type: string
+        - in: query
+          name: limit
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Lista de séries seguidas
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/FollowItem'
+                  nextCursor:
+                    type: string
+
+  /me/notifications:
+    get:
+      tags: [follows]
+      summary: Listar notificações de novos capítulos
+      operationId: getNotifications
+      security: [{}]
+      responses:
+        '200':
+          description: Lista de notificações
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/NotificationItem'
+
+    patch:
+      tags: [follows]
+      summary: Marcar notificação como lida/não lida
+      operationId: markNotificationRead
+      security: [{}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [notificationId, read]
+              properties:
+                notificationId:
+                  type: string
+                read:
+                  type: boolean
+      responses:
+        '200':
+          description: Notificação atualizada
+
+  /me/notifications/read-all:
+    post:
+      tags: [follows]
+      summary: Marcar todas as notificações como lidas
+      operationId: markAllNotificationsRead
+      security: [{}]
+      responses:
+        '200':
+          description: Todas marcadas como lidas
+
+  # ============================================================================
+  # RATING
+  # ============================================================================
+  /series/{id}/rating:
+    post:
+      tags: [rating]
+      summary: Avaliar uma série (1-5)
+      operationId: rateSeries
+      security: [{}]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [rating]
+              properties:
+                rating:
+                  type: integer
+                  minimum: 1
+                  maximum: 5
+      responses:
+        '204':
+          description: Avaliação registrada
+        '401':
+          description: Não autenticado
+        '400':
+          description: Avaliação inválida
+
+    get:
+      tags: [rating]
+      summary: Obter avaliação agregada de uma série
+      operationId: getSeriesRating
+      security: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Avaliação agregada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RatingResponse'
+
+  # ============================================================================
+  # COMMENTS
+  # ============================================================================
+  /chapters/{chapter_id}/comments:
+    get:
+      tags: [comments]
+      summary: Listar comentários de um capítulo
+      operationId: listChapterComments
+      security: []
+      parameters:
+        - in: path
+          name: chapter_id
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 20
+        - in: query
+          name: cursor
+          schema:
+            type: string
+        - in: query
+          name: sort
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Comentários do capítulo
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ChapterComment'
+                  next_cursor:
+                    type: string
+
+    post:
+      tags: [comments]
+      summary: Criar comentário em um capítulo
+      operationId: createChapterComment
+      security: [{}]
+      parameters:
+        - in: path
+          name: chapter_id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              properties:
+                body:
+                  type: string
+                  maxLength: 10000
+                parent_id:
+                  type: string
+                  format: uuid
+      responses:
+        '201':
+          description: Comentário criado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChapterComment'
+        '400':
+          description: Corpo inválido ou comentário muito grande
+
+  /comments/{id}:
+    patch:
+      tags: [comments]
+      summary: Editar comentário
+      operationId: editComment
+      security: [{}]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              properties:
+                body:
+                  type: string
+                  maxLength: 10000
+      responses:
+        '204':
+          description: Comentário editado
+        '403':
+          description: Sem permissão
+        '404':
+          description: Comentário não encontrado
+
+    delete:
+      tags: [comments]
+      summary: Excluir comentário
+      operationId: deleteComment
+      security: [{}]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Comentário excluído
+        '403':
+          description: Sem permissão
+        '404':
+          description: Comentário não encontrado
+
+  /comments/{id}/reaction:
+    put:
+      tags: [comments]
+      summary: Alternar like em um comentário
+      operationId: toggleCommentReaction
+      security: [{}]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Like toggled
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  like_count:
+                    type: integer
+
+  # ============================================================================
+  # READING
+  # ============================================================================
+  /me/reading-progress:
+    put:
+      tags: [reading]
+      summary: Registrar progresso de leitura
+      operationId: putReadingProgress
+      security: [{}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [series_id, chapter_id]
+              properties:
+                series_id:
+                  type: string
+                  format: uuid
+                chapter_id:
+                  type: string
+                  format: uuid
+                page:
+                  type: integer
+                  minimum: 1
+                  default: 1
+                page_count:
+                  type: integer
+                  minimum: 0
+                client_ts:
+                  type: integer
+                  description: Timestamp em milissegundos (cliente)
+      responses:
+        '204':
+          description: Progresso registrado
+        '401':
+          description: Não autenticado
+        '429':
+          description: Rate limit excedido
+
+  /me/reading-progress/{series_id}:
+    get:
+      tags: [reading]
+      summary: Obter progresso de leitura de uma série
+      operationId: getReadingProgress
+      security: [{}]
+      parameters:
+        - in: path
+          name: series_id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Progresso da série
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  series_id:
+                    type: string
+                  read_chapter_ids:
+                    type: array
+                    items:
+                      type: string
+
+  /me/chapter-reads:
+    get:
+      tags: [reading]
+      summary: Obter IDs dos capítulos lidos de uma série
+      operationId: getChapterReads
+      security: [{}]
+      parameters:
+        - in: query
+          name: series_id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: IDs dos capítulos lidos
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  chapter_ids:
+                    type: array
+                    items:
+                      type: string
+
+  /me/reading-history:
+    get:
+      tags: [reading]
+      summary: Listar histórico de leitura
+      operationId: listReadingHistory
+      security: [{}]
+      parameters:
+        - in: query
+          name: cursor
+          schema:
+            type: string
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 20
+      responses:
+        '200':
+          description: Histórico de leitura
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ReadingHistoryItem'
+                  next_cursor:
+                    type: string
+
+    delete:
+      tags: [reading]
+      summary: Limpar todo o histórico de leitura
+      operationId: deleteAllReadingHistory
+      security: [{}]
+      responses:
+        '204':
+          description: Histórico limpo
+
+  /me/reading-history/{series_id}:
+    delete:
+      tags: [reading]
+      summary: Remover série do histórico
+      operationId: deleteSeriesReadingHistory
+      security: [{}]
+      parameters:
+        - in: path
+          name: series_id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Série removida do histórico
+
+  /me/history-enabled:
+    get:
+      tags: [reading]
+      summary: Verificar se o histórico está ativado
+      operationId: getHistoryEnabled
+      security: [{}]
+      responses:
+        '200':
+          description: Preferência de histórico
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  history_enabled:
+                    type: boolean
+
+    put:
+      tags: [reading]
+      summary: Ativar/desativar histórico de leitura
+      operationId: putHistoryEnabled
+      security: [{}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled:
+                  type: boolean
+      responses:
+        '204':
+          description: Preferência atualizada
+
+  # ============================================================================
+  # RECOMMENDATIONS
+  # ============================================================================
+  /me/recommendations:
+    get:
+      tags: [recommendations]
+      summary: Recomendações personalizadas para o usuário
+      operationId: getUserRecommendations
+      security: [{}]
+      parameters:
+        - in: query
+          name: cursor
+          schema:
+            type: string
+        - in: query
+          name: limit
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Recomendações personalizadas
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecommendationsResponse'
+
+  /recommendations:
+    get:
+      tags: [recommendations]
+      summary: Séries similares a uma série
+      operationId: getSimilarSeries
+      security: []
+      parameters:
+        - in: query
+          name: series_id
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - in: query
+          name: cursor
+          schema:
+            type: string
+        - in: query
+          name: limit
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Séries similares
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecommendationsResponse'
+
+  # ============================================================================
+  # VIP
+  # ============================================================================
+  /vip/plans:
+    get:
+      tags: [vip]
+      summary: Listar planos VIP
+      operationId: listVipPlans
+      security: [{}]
+      responses:
+        '200':
+          description: Lista de planos VIP
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/VipPlan'
+
+  /vip/me:
+    get:
+      tags: [vip]
+      summary: Status VIP do usuário autenticado
+      operationId: getVipMe
+      security: [{}]
+      responses:
+        '200':
+          description: Status VIP
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VipStatus'
+
+  /vip/voucher:
+    post:
+      tags: [vip]
+      summary: Resgatar voucher VIP
+      operationId: redeemVoucher
+      security: [{}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RedeemVoucherInput'
+      responses:
+        '204':
+          description: Voucher resgatado
+        '400':
+          description: Voucher inválido
+
+  /vip/coupon:
+    post:
+      tags: [vip]
+      summary: Resgatar cupom VIP
+      operationId: redeemCoupon
+      security: [{}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RedeemCouponInput'
+      responses:
+        '204':
+          description: Cupom resgatado
+        '400':
+          description: Cupom inválido
+
+  # ============================================================================
+  # VIP (admin)
+  # ============================================================================
+  /admin/vip/plans:
+    get:
+      tags: [vip]
+      summary: Listar planos VIP (admin)
+      operationId: adminListVipPlans
+      security: [{}]
+      x-required-perm: VIPView
+      responses:
+        '200':
+          description: Lista de planos
+
+    post:
+      tags: [vip]
+      summary: Criar plano VIP (admin)
+      operationId: adminCreateVipPlan
+      security: [{}]
+      x-required-perm: VIPManage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePlanInput'
+      responses:
+        '201':
+          description: Plano criado
+
+  /admin/vip/plans/{id}:
+    patch:
+      tags: [vip]
+      summary: Atualizar plano VIP (admin)
+      operationId: adminUpdateVipPlan
+      security: [{}]
+      x-required-perm: VIPManage
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VipPlanUpdate'
+      responses:
+        '204':
+          description: Plano atualizado
+
+    delete:
+      tags: [vip]
+      summary: Excluir plano VIP (admin)
+      operationId: adminDeleteVipPlan
+      security: [{}]
+      x-required-perm: VIPManage
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Plano excluído
+
+  /admin/vip/vouchers:
+    get:
+      tags: [vip]
+      summary: Listar vouchers VIP (admin)
+      operationId: adminListVouchers
+      security: [{}]
+      x-required-perm: VIPView
+      responses:
+        '200':
+          description: Lista de vouchers
+
+    post:
+      tags: [vip]
+      summary: Criar voucher VIP (admin)
+      operationId: adminCreateVoucher
+      security: [{}]
+      x-required-perm: VIPManage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [plan_id]
+              properties:
+                plan_id:
+                  type: string
+                  format: uuid
+                max_uses:
+                  type: integer
+                  default: 1
+                expires_at:
+                  type: string
+                  format: date-time
+      responses:
+        '201':
+          description: Voucher criado
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+
+  /admin/vip/coupons:
+    get:
+      tags: [vip]
+      summary: Listar cupons VIP (admin)
+      operationId: adminListCoupons
+      security: [{}]
+      x-required-perm: VIPView
+      responses:
+        '200':
+          description: Lista de cupons
+
+    post:
+      tags: [vip]
+      summary: Criar cupom VIP (admin)
+      operationId: adminCreateCoupon
+      security: [{}]
+      x-required-perm: VIPManage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [plan_id, discount_percent, max_uses]
+              properties:
+                plan_id:
+                  type: string
+                  format: uuid
+                discount_percent:
+                  type: integer
+                  minimum: 1
+                  maximum: 100
+                max_uses:
+                  type: integer
+                  default: 1
+                expires_at:
+                  type: string
+                  format: date-time
+      responses:
+        '201':
+          description: Cupom criado
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+
+  /admin/vip/memberships:
+    get:
+      tags: [vip]
+      summary: Listar assinaturas VIP (admin)
+      operationId: adminListMemberships
+      security: [{}]
+      x-required-perm: VIPView
+      responses:
+        '200':
+          description: Lista de assinaturas
+
+  /admin/vip/memberships/grant:
+    post:
+      tags: [vip]
+      summary: Conceder VIP a um usuário (admin)
+      operationId: adminGrantMembership
+      security: [{}]
+      x-required-perm: VIPManage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_id, plan_id]
+              properties:
+                user_id:
+                  type: string
+                  format: uuid
+                plan_id:
+                  type: string
+                  format: uuid
+                source:
+                  type: string
+                  default: admin
+      responses:
+        '204':
+          description: VIP concedido
+
+  /admin/vip/memberships/revoke:
+    post:
+      tags: [vip]
+      summary: Revogar VIP de um usuário (admin)
+      operationId: adminRevokeMembership
+      security: [{}]
+      x-required-perm: VIPManage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [membership_id]
+              properties:
+                membership_id:
+                  type: string
+                  format: uuid
+      responses:
+        '204':
+          description: VIP revogado
+
+  /admin/vip/memberships/extend:
+    post:
+      tags: [vip]
+      summary: Estender validade de uma assinatura (admin)
+      operationId: adminExtendMembership
+      security: [{}]
+      x-required-perm: VIPManage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [membership_id, extra_days]
+              properties:
+                membership_id:
+                  type: string
+                  format: uuid
+                extra_days:
+                  type: integer
+      responses:
+        '204':
+          description: Assinatura estendida
+
+  /admin/vip/orders:
+    get:
+      tags: [vip]
+      summary: Listar pedidos VIP (admin)
+      operationId: adminListVipOrders
+      security: [{}]
+      x-required-perm: VIPView
+      responses:
+        '200':
+          description: Lista de pedidos
+
+  # ============================================================================
+  # SETTINGS (public)
+  # ============================================================================
+  /public/settings:
+    get:
+      tags: [settings]
+      summary: Obter configurações públicas (site, search, ui, reading, vip, content, analytics)
+      operationId: getPublicSettings
+      security: []
+      responses:
+        '200':
+          description: Configurações públicas
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  settings:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Setting'
+                  total:
+                    type: integer
+
+  # ============================================================================
+  # SETTINGS (admin)
+  # ============================================================================
+  /admin/settings:
+    get:
+      tags: [settings]
+      summary: Listar configurações (admin)
+      operationId: adminListSettings
+      security: [{}]
+      x-required-perm: SettingsView
+      parameters:
+        - in: query
+          name: group
+          schema:
+            type: string
+            enum: [site, search, ui, internal, reading, vip, content, email, analytics, security]
+      responses:
+        '200':
+          description: Configurações do grupo
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  settings:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Setting'
+                  total:
+                    type: integer
+
+    post:
+      tags: [settings]
+      summary: Criar configuração (admin)
+      operationId: adminCreateSetting
+      security: [{}]
+      x-required-perm: SettingsManage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SettingCreateInput'
+      responses:
+        '201':
+          description: Configuração criada
+        '409':
+          description: Configuração já existe
+
+  /admin/settings/{key}:
+    patch:
+      tags: [settings]
+      summary: Atualizar configuração (admin)
+      operationId: adminUpdateSetting
+      security: [{}]
+      x-required-perm: SettingsManage
+      parameters:
+        - in: path
+          name: key
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SettingUpdateInput'
+      responses:
+        '204':
+          description: Configuração atualizada
+        '404':
+          description: Configuração não encontrada
+
+  # ============================================================================
+  # ROLES
+  # ============================================================================
+  /admin/roles:
+    get:
+      tags: [roles]
+      summary: Listar funções e permissões (RBAC)
+      operationId: listRoles
+      security: [{}]
+      x-required-perm: RoleView
+      responses:
+        '200':
+          description: Lista de funções
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/RoleResponse'
+
+  # ============================================================================
+  # USERS (admin)
+  # ============================================================================
+  /admin/users:
+    get:
+      tags: [users]
+      summary: Listar usuários (admin)
+      operationId: adminListUsers
+      security: [{}]
+      x-required-perm: UserView
+      parameters:
+        - in: query
+          name: cursor
+          schema:
+            type: string
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 50
+            maximum: 200
+        - in: query
+          name: offset
+          schema:
+            type: integer
+            default: 0
+      responses:
+        '200':
+          description: Lista paginada de usuários
+
+  /admin/users/{id}:
+    patch:
+      tags: [users]
+      summary: Atualizar usuário (admin)
+      operationId: adminUpdateUser
+      security: [{}]
+      x-required-perm: UserManage
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminUserUpdate'
+      responses:
+        '204':
+          description: Usuário atualizado
+
+  /admin/users/{id}/roles:
+    get:
+      tags: [users]
+      summary: Obter funções de um usuário
+      operationId: getUserRoles
+      security: [{}]
+      x-required-perm: UserView
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: IDs das funções do usuário
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserRolesResponse'
+
+    put:
+      tags: [users]
+      summary: Definir funções de um usuário
+      operationId: setUserRoles
+      security: [{}]
+      x-required-perm: UserAssignRole
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetUserRolesRequest'
+      responses:
+        '204':
+          description: Funções atualizadas
+
+  # ============================================================================
+  # CONTENT TAGS / GENRES
+  # ============================================================================
+  /admin/content-tags:
+    get:
+      tags: [tags]
+      summary: Listar tags de conteúdo (admin)
+      operationId: adminListContentTags
+      security: [{}]
+      x-required-perm: ContentTagView
+      parameters:
+        - in: query
+          name: category
+          schema:
+            type: string
+            enum: [genre, content_warning, theme]
+        - in: query
+          name: cursor
+          schema:
+            type: string
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 50
+            maximum: 200
+      responses:
+        '200':
+          description: Lista de tags
+
+    post:
+      tags: [tags]
+      summary: Criar tag de conteúdo (admin)
+      operationId: adminCreateContentTag
+      security: [{}]
+      x-required-perm: ContentTagManage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateContentTagInput'
+      responses:
+        '201':
+          description: Tag criada
+
+  /admin/content-tags/{id}:
+    patch:
+      tags: [tags]
+      summary: Atualizar tag (admin)
+      operationId: adminUpdateContentTag
+      security: [{}]
+      x-required-perm: ContentTagManage
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateContentTagInput'
+      responses:
+        '200':
+          description: Tag atualizada
+
+    delete:
+      tags: [tags]
+      summary: Excluir tag (admin)
+      operationId: adminDeleteContentTag
+      security: [{}]
+      x-required-perm: ContentTagManage
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Tag excluída
+
+  /admin/tags-suggestions:
+    get:
+      tags: [tags]
+      summary: Sugestões de tags para cadastro/edição
+      operationId: listTagSuggestions
+      security: [{}]
+      x-required-perm: ContentTagView
+      parameters:
+        - in: query
+          name: q
+          schema:
+            type: string
+        - in: query
+          name: category
+          schema:
+            type: string
+            enum: [genre, content_warning, theme]
+      responses:
+        '200':
+          description: Sugestões de tags
+
+  /admin/series/{id}/tags:
+    get:
+      tags: [tags]
+      summary: Listar tags de uma série
+      operationId: listSeriesTags
+      security: [{}]
+      x-required-perm: SeriesView
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Tags da série
+
+  /admin/series/{id}/tags/{tag_id}:
+    post:
+      tags: [tags]
+      summary: Associar tag à série
+      operationId: addTagToSeries
+      security: [{}]
+      x-required-perm: SeriesManage
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - in: path
+          name: tag_id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '201':
+          description: Tag associada
+
+    delete:
+      tags: [tags]
+      summary: Remover tag da série
+      operationId: removeTagFromSeries
+      security: [{}]
+      x-required-perm: SeriesManage
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - in: path
+          name: tag_id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Tag removida
+
+  /admin/genres:
+    get:
+      tags: [tags]
+      summary: Listar gêneros (admin)
+      operationId: adminListGenres
+      security: [{}]
+      x-required-perm: ContentTagView
+      parameters:
+        - in: query
+          name: cursor
+          schema:
+            type: string
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 50
+            maximum: 200
+      responses:
+        '200':
+          description: Lista de gêneros
+
+    post:
+      tags: [tags]
+      summary: Criar gênero (admin)
+      operationId: adminCreateGenre
+      security: [{}]
+      x-required-perm: ContentTagManage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateGenreInput'
+      responses:
+        '201':
+          description: Gênero criado
+
+  /admin/genres/{id}:
+    patch:
+      tags: [tags]
+      summary: Atualizar gênero (admin)
+      operationId: adminUpdateGenre
+      security: [{}]
+      x-required-perm: ContentTagManage
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateGenreInput'
+      responses:
+        '200':
+          description: Gênero atualizado
+
+    delete:
+      tags: [tags]
+      summary: Excluir gênero (admin)
+      operationId: adminDeleteGenre
+      security: [{}]
+      x-required-perm: ContentTagManage
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Gênero excluído
+
+  /admin/series/{id}/genres:
+    get:
+      tags: [tags]
+      summary: Listar gêneros de uma série
+      operationId: listSeriesGenres
+      security: [{}]
+      x-required-perm: SeriesView
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Gêneros da série
+
+  /admin/series/{id}/genres/{genre_id}:
+    post:
+      tags: [tags]
+      summary: Associar gênero à série
+      operationId: addGenreToSeries
+      security: [{}]
+      x-required-perm: SeriesManage
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - in: path
+          name: genre_id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '201':
+          description: Gênero associado
+
+    delete:
+      tags: [tags]
+      summary: Remover gênero da série
+      operationId: removeGenreFromSeries
+      security: [{}]
+      x-required-perm: SeriesManage
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - in: path
+          name: genre_id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Gênero removido
+
+  # ============================================================================
+  # UPLOADS / BATCHES
+  # ============================================================================
+  /admin/batches:
+    post:
+      tags: [uploads]
+      summary: Criar batch de upload
+      operationId: createUploadBatch
+      security: [{}]
+      x-required-perm: MediaUpload
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [series_id]
+              properties:
+                series_id:
+                  type: string
+                  format: uuid
+      responses:
+        '201':
+          description: Batch criado
+
+  /admin/batches/{id}/items:
+    post:
+      tags: [uploads]
+      summary: Adicionar item ao batch
+      operationId: addBatchItem
+      security: [{}]
+      x-required-perm: MediaUpload
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [original_name, size_bytes]
+              properties:
+                original_name:
+                  type: string
+                size_bytes:
+                  type: integer
+      responses:
+        '201':
+          description: Item criado com URLs presignadas
+
+  /admin/batches/{id}/items/{item}/parts:
+    post:
+      tags: [uploads]
+      summary: Obter URLs presignadas para partes
+      operationId: getPresignedParts
+      security: [{}]
+      x-required-perm: MediaUpload
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - in: path
+          name: item
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [parts]
+              properties:
+                parts:
+                  type: array
+                  items:
+                    type: integer
+      responses:
+        '200':
+          description: URLs presignadas
+
+  /admin/batches/{id}/items/{item}/complete:
+    post:
+      tags: [uploads]
+      summary: Completar upload de item
+      operationId: completeBatchItem
+      security: [{}]
+      x-required-perm: MediaUpload
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - in: path
+          name: item
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [parts]
+              properties:
+                parts:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      part_number:
+                        type: integer
+                      etag:
+                        type: string
+      responses:
+        '202':
+          description: Item completado
+
+  /admin/batches/{id}/items/{item}/cancel:
+    post:
+      tags: [uploads]
+      summary: Cancelar item de upload
+      operationId: cancelBatchItem
+      security: [{}]
+      x-required-perm: MediaUpload
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - in: path
+          name: item
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Item cancelado
+
+  /admin/batches/{id}/items/{item}/progress:
+    post:
+      tags: [uploads]
+      summary: Atualizar progresso de upload
+      operationId: updateBatchItemProgress
+      security: [{}]
+      x-required-perm: MediaUpload
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - in: path
+          name: item
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [uploaded_bytes]
+              properties:
+                uploaded_bytes:
+                  type: integer
+      responses:
+        '200':
+          description: Progresso atualizado
+
+  /admin/batches/{id}/items/{item}/retry:
+    post:
+      tags: [uploads]
+      summary: Retry item de upload
+      operationId: retryBatchItem
+      security: [{}]
+      x-required-perm: MediaUpload
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - in: path
+          name: item
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '202':
+          description: Item retry
+
+  /admin/batches/{id}:
+    get:
+      tags: [uploads]
+      summary: Obter batch e itens
+      operationId: getUploadBatch
+      security: [{}]
+      x-required-perm: MediaManage
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Batch com itens
+
+  /admin/series/{id}/batches:
+    get:
+      tags: [uploads]
+      summary: Listar batches ativos de uma série
+      operationId: listSeriesBatches
+      security: [{}]
+      x-required-perm: MediaManage
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Batches da série
+
+  /admin/batches/{id}/events:
+    get:
+      tags: [uploads]
+      summary: Eventos SSE de um batch
+      operationId: batchEvents
+      security: [{}]
+      x-required-perm: MediaManage
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Stream SSE de eventos
+          content:
+            text/event-stream:
+              schema:
+                type: string
+
+  # ============================================================================
+  # PUBLISH
+  # ============================================================================
+  /admin/chapters/{id}/publish:
+    post:
+      tags: [publish]
+      summary: Publicar capítulo
+      operationId: publishChapter
+      security: [{}]
+      x-required-perm: ChapterPublish
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Capítulo publicado
+
+  /admin/chapters/{id}/unpublish:
+    post:
+      tags: [publish]
+      summary: Despublicar capítulo
+      operationId: unpublishChapter
+      security: [{}]
+      x-required-perm: ChapterPublish
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Capítulo despublicado
+
+  /admin/batches/{id}/publish:
+    post:
+      tags: [publish]
+      summary: Publicar batch de capítulos
+      operationId: publishBatch
+      security: [{}]
+      x-required-perm: ChapterPublish
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Resultado da publicação em lote
+
+  # ============================================================================
+  # EDITOR DE PÁGINAS
+  # ============================================================================
+  /admin/chapters/{id}/resolve-conflict:
+    post:
+      tags: [chapters]
+      summary: Resolver conflito de numeração de capítulo
+      operationId: resolveChapterConflict
+      security: [{}]
+      x-required-perm: ChapterManage
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action:
+                  type: string
+                number:
+                  type: number
+      responses:
+        '200':
+          description: Conflito resolvido
+        '409':
+          description: Conflito de numeração
+
+  /admin/chapters/{id}/pages:
+    post:
+      tags: [chapters]
+      summary: Adicionar página a um capítulo
+      operationId: addChapterPage
+      security: [{}]
+      x-required-perm: MediaManage
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '201':
+          description: Página adicionada
+
+  /admin/chapters/{id}/pages/{pageNumber}/content:
+    put:
+      tags: [chapters]
+      summary: Substituir conteúdo de uma página
+      operationId: replaceChapterPage
+      security: [{}]
+      x-required-perm: MediaManage
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - in: path
+          name: pageNumber
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '204':
+          description: Página substituída
+
+  /admin/chapters/{id}/pages/{pageNumber}:
+    delete:
+      tags: [chapters]
+      summary: Excluir página de um capítulo
+      operationId: deleteChapterPage
+      security: [{}]
+      x-required-perm: MediaManage
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - in: path
+          name: pageNumber
+          required: true
+          schema:
+            type: integer
+      responses:
+        '204':
+          description: Página excluída
+
+  /admin/chapters/{id}/cover:
+    post:
+      tags: [chapters]
+      summary: Definir capa de um capítulo
+      operationId: setChapterCover
+      security: [{}]
+      x-required-perm: MediaManage
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [page_number]
+              properties:
+                page_number:
+                  type: integer
+                  minimum: 1
+      responses:
+        '204':
+          description: Capa definida
+
+  # ============================================================================
+  # AUDIT
+  # ============================================================================
+  /admin/audit:
+    get:
+      tags: [audit]
+      summary: Listar log de auditoria
+      operationId: listAuditLog
+      security: [{}]
+      x-required-perm: AuditView
+      parameters:
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 50
+            maximum: 200
+      responses:
+        '200':
+          description: Entradas de auditoria
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AuditEntry'
+
+  # ============================================================================
+  # WEBHOOKS (eventos do sistema)
+  # ============================================================================
+  /admin/webhooks:
+    get:
+      tags: [webhooks]
+      summary: Listar webhooks configurados
+      operationId: listWebhooks
+      security: [{}]
+      x-required-perm: SettingsView
+      parameters:
+        - in: query
+          name: active_only
+          schema:
+            type: boolean
+        - in: query
+          name: limit
+          schema:
+            type: integer
+        - in: query
+          name: offset
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Lista de webhooks
+
+    post:
+      tags: [webhooks]
+      summary: Criar webhook
+      operationId: createWebhook
+      security: [{}]
+      x-required-perm: SettingsManage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateWebhookInput'
+      responses:
+        '201':
+          description: Webhook criado
+
+  /admin/webhooks/{id}:
+    get:
+      tags: [webhooks]
+      summary: Obter webhook
+      operationId: getWebhook
+      security: [{}]
+      x-required-perm: SettingsView
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Webhook encontrado
+
+    patch:
+      tags: [webhooks]
+      summary: Atualizar webhook
+      operationId: updateWebhook
+      security: [{}]
+      x-required-perm: SettingsManage
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateWebhookInput'
+      responses:
+        '200':
+          description: Webhook atualizado
+
+    delete:
+      tags: [webhooks]
+      summary: Excluir webhook
+      operationId: deleteWebhook
+      security: [{}]
+      x-required-perm: SettingsManage
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Webhook excluído
+
+  # ============================================================================
+  # PAYMENTS (webhooks externos)
+  # ============================================================================
+  /webhooks/mercadopago:
+    post:
+      tags: [payments]
+      summary: Webhook do Mercado Pago
+      operationId: mercadoPagoWebhook
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: Webhook processado
+        '400':
+          description: Erro no webhook
+
+  /webhooks/asaas:
+    post:
+      tags: [payments]
+      summary: Webhook do Asaas
+      operationId: asaasWebhook
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: Webhook processado
+        '400':
+          description: Erro no webhook
+
+  # ============================================================================
+  # RSS
+  # ============================================================================
+  /rss/series/{series_id}.xml:
+    get:
+      tags: [rss]
+      summary: Feed RSS de uma série
+      operationId: rssSeriesFeed
+      security: []
+      parameters:
+        - in: path
+          name: series_id
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 50
+      responses:
+        '200':
+          description: Feed RSS XML
+          content:
+            application/xml:
+              schema:
+                type: string
+
+  /rss/all.xml:
+    get:
+      tags: [rss]
+      summary: Feed RSS de todas as séries
+      operationId: rssAllFeed
+      security: []
+      parameters:
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 50
+      responses:
+        '200':
+          description: Feed RSS XML
+          content:
+            application/xml:
+              schema:
+                type: string
+
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: session
+      description: Sessão de autenticação via cookie
+
+  schemas:
+    Session:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        user_agent:
+          type: string
+        ip:
+          type: string
+        last_seen_at:
+          type: string
+          format: date-time
+        auth_time:
+          type: string
+          format: date-time
+        current:
+          type: boolean
+
+    Series:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        slug:
+          type: string
+        synopsis:
+          type: string
+        type:
+          type: string
+        status:
+          type: string
+        access:
+          type: string
+        publication_status:
+          type: string
+        cover_storage_key:
+          type: string
+        cover_url:
+          type: string
+        group_id:
+          type: string
+          format: uuid
+        chapter_count:
+          type: integer
+        rating_avg:
+          type: number
+        rating_count:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        tags:
+          type: array
+          items:
+            $ref: '#/components/schemas/ContentTag'
+        genres:
+          type: array
+          items:
+            $ref: '#/components/schemas/Genre'
+
+    Chapter:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        series_id:
+          type: string
+          format: uuid
+        number:
+          type: number
+        title:
+          type: string
+        state:
+          type: string
+        access:
+          type: string
+        public_at:
+          type: string
+          format: date-time
+        is_new:
+          type: boolean
+        group_id:
+          type: string
+          format: uuid
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    PageResponse:
+      type: object
+      properties:
+        number:
+          type: integer
+        url:
+          type: string
+        width:
+          type: integer
+        height:
+          type: integer
+        storage_key:
+          type: string
+
+    SearchSeriesResult:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        slug:
+          type: string
+        synopsis:
+          type: string
+        access:
+          type: string
+        group_id:
+          type: string
+        rank:
+          type: integer
+        chapters:
+          type: integer
+        type:
+          type: string
+        status:
+          type: string
+        rating:
+          type: number
+        cover_url:
+          type: string
+        tags:
+          type: array
+          items:
+            $ref: '#/components/schemas/ContentTag'
+
+    FilterOption:
+      type: object
+      properties:
+        value:
+          type: string
+        label:
+          type: string
+
+    RatingResponse:
+      type: object
+      properties:
+        rating_avg:
+          type: number
+        rating_count:
+          type: integer
+        user_rating:
+          type: integer
+
+    ChapterComment:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        chapter_id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+        body:
+          type: string
+        parent_id:
+          type: string
+          format: uuid
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    FollowItem:
+      type: object
+      properties:
+        id:
+          type: string
+        series_id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        slug:
+          type: string
+        cover_storage_key:
+          type: string
+        followed_at:
+          type: string
+          format: date-time
+        last_notified_chapter_number:
+          type: number
+
+    NotificationItem:
+      type: object
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        message:
+          type: string
+        cover:
+          type: string
+        manga_id:
+          type: string
+        read:
+          type: boolean
+        chapter_number:
+          type: number
+        chapter_title:
+          type: string
+        series_id:
+          type: string
+        series_title:
+          type: string
+        series_slug:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+
+    VipPlan:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        duration_days:
+          type: integer
+        perks:
+          type: object
+        position:
+          type: integer
+        system:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+
+    VipStatus:
+      type: object
+      properties:
+        active:
+          type: boolean
+        plan:
+          $ref: '#/components/schemas/VipPlan'
+        expires_at:
+          type: string
+          format: date-time
+        days_remaining:
+          type: integer
+
+    CreatePlanInput:
+      type: object
+      required: [name, duration_days]
+      properties:
+        name:
+          type: string
+        duration_days:
+          type: integer
+        perks:
+          type: object
+        position:
+          type: integer
+
+    VipPlanUpdate:
+      type: object
+      properties:
+        name:
+          type: string
+        duration_days:
+          type: integer
+        perks:
+          type: object
+        position:
+          type: integer
+
+    RedeemVoucherInput:
+      type: object
+      required: [code]
+      properties:
+        code:
+          type: string
+
+    RedeemCouponInput:
+      type: object
+      required: [code]
+      properties:
+        code:
+          type: string
+
+    Setting:
+      type: object
+      properties:
+        key:
+          type: string
+        value:
+          type: string
+        type:
+          type: string
+          enum: [string, boolean, number, color, json]
+        setting_group:
+          type: string
+        updated_at:
+          type: string
+          format: date-time
+
+    SettingCreateInput:
+      type: object
+      required: [key, value, type, setting_group]
+      properties:
+        key:
+          type: string
+        value:
+          type: string
+        type:
+          type: string
+          enum: [string, boolean, number, color, json]
+        setting_group:
+          type: string
+
+    SettingUpdateInput:
+      type: object
+      properties:
+        value:
+          type: string
+        type:
+          type: string
+          enum: [string, boolean, number, color, json]
+        setting_group:
+          type: string
+
+    RoleResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        position:
+          type: integer
+        system:
+          type: boolean
+        permissions:
+          type: array
+          items:
+            type: string
+        group_id:
+          type: string
+          format: uuid
+
+    UserRolesResponse:
+      type: object
+      properties:
+        role_ids:
+          type: array
+          items:
+            type: string
+
+    SetUserRolesRequest:
+      type: object
+      required: [role_ids]
+      properties:
+        role_ids:
+          type: array
+          items:
+            type: string
+
+    AdminUserUpdate:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+        username:
+          type: string
+        status:
+          type: string
+          enum: [active, revoked, suspended]
+
+    CreateSeriesInput:
+      type: object
+      required: [title, slug]
+      properties:
+        title:
+          type: string
+        slug:
+          type: string
+        synopsis:
+          type: string
+        type:
+          type: string
+        status:
+          type: string
+        access:
+          type: string
+        release_year:
+          type: integer
+        original_language:
+          type: string
+        demography:
+          type: string
+        genre:
+          type: string
+
+    UpdateSeriesInput:
+      type: object
+      properties:
+        title:
+          type: string
+        synopsis:
+          type: string
+        type:
+          type: string
+        status:
+          type: string
+        access:
+          type: string
+        release_year:
+          type: integer
+        original_language:
+          type: string
+        demography:
+          type: string
+        genre:
+          type: string
+
+    CreateChapterInput:
+      type: object
+      required: [series_id, number, title]
+      properties:
+        series_id:
+          type: string
+          format: uuid
+        number:
+          type: number
+        title:
+          type: string
+        state:
+          type: string
+        access:
+          type: string
+
+    AdminChapterUpdate:
+      type: object
+      properties:
+        title:
+          type: string
+        state:
+          type: string
+        access:
+          type: string
+        number:
+          type: number
+
+    ContentTag:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        slug:
+          type: string
+        label:
+          type: string
+        description:
+          type: string
+        category:
+          type: string
+          enum: [genre, content_warning, theme]
+        color:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    Genre:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        slug:
+          type: string
+        position:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+
+    CreateContentTagInput:
+      type: object
+      required: [slug, label, category]
+      properties:
+        slug:
+          type: string
+        label:
+          type: string
+        description:
+          type: string
+        category:
+          type: string
+          enum: [genre, content_warning, theme]
+        color:
+          type: string
+
+    UpdateContentTagInput:
+      type: object
+      properties:
+        label:
+          type: string
+        description:
+          type: string
+        category:
+          type: string
+        color:
+          type: string
+
+    CreateGenreInput:
+      type: object
+      required: [name, slug]
+      properties:
+        name:
+          type: string
+        slug:
+          type: string
+        position:
+          type: integer
+
+    UpdateGenreInput:
+      type: object
+      properties:
+        name:
+          type: string
+        slug:
+          type: string
+        position:
+          type: integer
+
+    CreateWebhookInput:
+      type: object
+      required: [url, events]
+      properties:
+        url:
+          type: string
+          format: uri
+        events:
+          type: array
+          items:
+            type: string
+        secret:
+          type: string
+        active:
+          type: boolean
+          default: true
+
+    UpdateWebhookInput:
+      type: object
+      properties:
+        url:
+          type: string
+          format: uri
+        events:
+          type: array
+          items:
+            type: string
+        secret:
+          type: string
+        active:
+          type: boolean
+
+    AuditEntry:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        actor_id:
+          type: string
+          format: uuid
+        action:
+          type: string
+        target_type:
+          type: string
+        target_id:
+          type: string
+        before:
+          type: object
+        after:
+          type: object
+        created_at:
+          type: string
+          format: date-time
+
+    ReadingHistoryItem:
+      type: object
+      properties:
+        series_id:
+          type: string
+          format: uuid
+        series_title:
+          type: string
+        series_slug:
+          type: string
+        cover_storage_key:
+          type: string
+        last_chapter:
+          $ref: '#/components/schemas/ReadingHistoryChapter'
+        page:
+          type: integer
+          minimum: 1
+        page_count:
+          type: integer
+          minimum: 0
+        progress:
+          type: number
+          minimum: 0
+          maximum: 100
+        finished:
+          type: boolean
+        updated_at:
+          type: string
+          format: date-time
+        next_chapter:
+          $ref: '#/components/schemas/ReadingHistoryChapter'
+
+    ReadingHistoryChapter:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        number:
+          type: number
+        title:
+          type: string
+
+    ReadingProgress:
+      type: object
+      properties:
+        series_id:
+          type: string
+          format: uuid
+        last_chapter_id:
+          type: string
+          format: uuid
+        last_chapter_number:
+          type: number
+        page:
+          type: integer
+          minimum: 1
+        page_count:
+          type: integer
+          minimum: 0
+        finished:
+          type: boolean
+        updated_at:
+          type: string
+          format: date-time
+        read_chapter_ids:
+          type: array
+          items:
+            type: string
+
+    RecommendationsResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecommendedSeries'
+        next_cursor:
+          type: string
+
+    RecommendedSeries:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        slug:
+          type: string
+        synopsis:
+          type: string
+        type:
+          type: string
+        status:
+          type: string
+        access:
+          type: string
+        cover_url:
+          type: string
+        chapter_count:
+          type: integer
+        rating_avg:
+          type: number
+        rating_count:
+          type: integer
+        reason:
+          type: string
+        score:
+          type: integer
+        tags:
+          type: array
+          items:
+            $ref: '#/components/schemas/ContentTag'
+
+    ContentTagResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        slug:
+          type: string
+        label:
+          type: string
+        description:
+          type: string
+        category:
+          type: string
+        color:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    VipMembership:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+        plan_id:
+          type: string
+          format: uuid
+        starts_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+        source:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+
+    VipOrder:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+        plan_id:
+          type: string
+          format: uuid
+        amount_cents:
+          type: integer
+        currency:
+          type: string
+        status:
+          type: string
+        provider:
+          type: string
+        provider_ref:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time

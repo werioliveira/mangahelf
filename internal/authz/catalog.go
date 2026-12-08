@@ -132,6 +132,18 @@ func SyncCatalog(ctx context.Context, db *pgxpool.Pool) error {
 		}
 	}
 
+	// Garantir que o role admin tenha todas as permissões (incluindo novas adicionadas ao catalogo)
+	_, err = tx.Exec(ctx, `
+		INSERT INTO role_permissions (role_id, permission_key)
+		SELECT r.id, p.key
+		FROM roles r CROSS JOIN permissions p
+		WHERE r.name = 'admin'
+		ON CONFLICT DO NOTHING
+	`)
+	if err != nil {
+		return err
+	}
+
 	return tx.Commit(ctx)
 }
 

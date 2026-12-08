@@ -28,7 +28,7 @@ const imgproxyPattern = patternFromEnv(
 );
 const s3Pattern = patternFromEnv(
   "NEXT_PUBLIC_S3_PUBLIC_BASE_URL",
-  process.env.S3_PUBLIC_BASE_URL || "http://localhost:9000",
+  process.env.S3_PUBLIC_BASE_URL || "http://localhost:8333",
   "/**",
 );
 const apiPattern = patternFromEnv(

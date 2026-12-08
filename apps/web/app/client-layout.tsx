@@ -106,6 +106,19 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
     window.dispatchEvent(new CustomEvent("ms:reauth_success"));
   };
 
+  // Redirect to /setup when no users exist (fresh DB)
+  useEffect(() => {
+    if (pathname.startsWith("/setup")) return;
+    fetch("/api/setup/status", { credentials: "include" })
+      .then((r) => r.json())
+      .then((data) => {
+        if (data?.needs_setup) {
+          window.location.href = "/setup";
+        }
+      })
+      .catch(() => {});
+  }, [pathname]);
+
   // Session heartbeat - keep session alive every 10 minutes
   useEffect(() => {
     if (isAuthPath(pathname)) return;

@@ -2,27 +2,27 @@
 -- Útil para preencher o home/catálogo em ambiente local.
 
 INSERT INTO series (title, slug, synopsis, type, status, access, publication_status, cover_storage_key, group_id, created_by)
-SELECT 'Solo Leveling', 'solo-leveling', 'O caçador mais fraco se torna o mais forte.', 'manhwa', 'ongoing', 'public', 'published', 'covers/solo-leveling.jpg', NULL,
+SELECT 'Solo Leveling', 'solo-leveling', 'O caçador mais fraco se torna o mais forte.', 'manhwa', 'ongoing', 'public', 'published', 'covers/solo-leveling.jpg', (SELECT id FROM groups LIMIT 1),
        (SELECT id FROM users WHERE email='admin@mangashelf.local')
 WHERE NOT EXISTS (SELECT 1 FROM series WHERE slug='solo-leveling');
 
 INSERT INTO series (title, slug, synopsis, type, status, access, publication_status, cover_storage_key, group_id, created_by)
-SELECT 'Tower of God', 'tower-of-god', 'Suba a torre e conquiste tudo.', 'manhwa', 'ongoing', 'public', 'published', 'covers/tower-of-god.jpg', NULL,
+SELECT 'Tower of God', 'tower-of-god', 'Suba a torre e conquiste tudo.', 'manhwa', 'ongoing', 'public', 'published', 'covers/tower-of-god.jpg', (SELECT id FROM groups LIMIT 1),
        (SELECT id FROM users WHERE email='admin@mangashelf.local')
 WHERE NOT EXISTS (SELECT 1 FROM series WHERE slug='tower-of-god');
 
 INSERT INTO series (title, slug, synopsis, type, status, access, publication_status, cover_storage_key, group_id, created_by)
-SELECT 'The Beginning After The End', 'the-beginning-after-the-end', 'Uma segunda vida em um mundo de magia.', 'manhwa', 'ongoing', 'public', 'published', 'covers/beginning-after-the-end.jpg', NULL,
+SELECT 'The Beginning After The End', 'the-beginning-after-the-end', 'Uma segunda vida em um mundo de magia.', 'manhwa', 'ongoing', 'public', 'published', 'covers/beginning-after-the-end.jpg', (SELECT id FROM groups LIMIT 1),
        (SELECT id FROM users WHERE email='admin@mangashelf.local')
 WHERE NOT EXISTS (SELECT 1 FROM series WHERE slug='the-beginning-after-the-end');
 
 INSERT INTO series (title, slug, synopsis, type, status, access, publication_status, cover_storage_key, group_id, created_by)
-SELECT 'Omniscient Reader', 'omniscient-reader', 'O único leitor vive o último capítulo.', 'manhwa', 'ongoing', 'public', 'published', 'covers/omniscient-reader.jpg', NULL,
+SELECT 'Omniscient Reader', 'omniscient-reader', 'O único leitor vive o último capítulo.', 'manhwa', 'ongoing', 'public', 'published', 'covers/omniscient-reader.jpg', (SELECT id FROM groups LIMIT 1),
        (SELECT id FROM users WHERE email='admin@mangashelf.local')
 WHERE NOT EXISTS (SELECT 1 FROM series WHERE slug='omniscient-reader');
 
 INSERT INTO series (title, slug, synopsis, type, status, access, publication_status, cover_storage_key, group_id, created_by)
-SELECT 'VIP Only Series', 'vip-only-series', 'Conteúdo exclusivo para assinantes VIP.', 'manga', 'ongoing', 'vip_only', 'published', 'covers/vip-only.jpg', NULL,
+SELECT 'VIP Only Series', 'vip-only-series', 'Conteúdo exclusivo para assinantes VIP.', 'manga', 'ongoing', 'vip_only', 'published', 'covers/vip-only.jpg', (SELECT id FROM groups LIMIT 1),
        (SELECT id FROM users WHERE email='admin@mangashelf.local')
 WHERE NOT EXISTS (SELECT 1 FROM series WHERE slug='vip-only-series');
 

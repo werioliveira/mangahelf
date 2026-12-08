@@ -984,24 +984,37 @@ func runMigrations(ctx context.Context, pool *pgxpool.Pool) error {
 	if err != nil {
 		return err
 	}
+	var seriesExists bool
+	err = pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='series')`).Scan(&seriesExists)
+	if err != nil {
+		return err
+	}
 	if count == 0 {
-		knownMigrations := []string{
-			"0001_core",
-			"0011_search_vector",
-			"0012_authz_status",
-			"0013_cms_seed",
-			"0015_auth_hardening",
-			"0016_group_series_fk",
-			"0017_upload_pipeline",
-			"0018_worker_states",
-			"0019_upload_item_warning",
-			"0020_upload_state",
+		if !seriesExists {
+			// Banco novo: não pre-popular, deixar o loop abaixo executar todas as migrations
+			slog.Info("banco novo detectado, executando todas as migrations")
+		} else {
+			// Banco existente sem schema_migrations: marcar todas as migrations conhecidas como aplicadas
+			migrationsDir := "migrations"
+			entries, _ := os.ReadDir(migrationsDir)
+			for _, entry := range entries {
+				if !entry.IsDir() {
+					continue
+				}
+				name := entry.Name()
+				upFile := filepath.Join(migrationsDir, name, "up.sql")
+				if _, err := os.Stat(upFile); os.IsNotExist(err) {
+					continue
+				}
+				_, _ = pool.Exec(ctx, `INSERT INTO schema_migrations (name) VALUES ($1) ON CONFLICT DO NOTHING`, name)
+			}
+			slog.Info("schema_migrations inicializado com migrations existentes")
+			return nil
 		}
-		for _, name := range knownMigrations {
-			_, _ = pool.Exec(ctx, `INSERT INTO schema_migrations (name) VALUES ($1) ON CONFLICT DO NOTHING`, name)
-		}
-		slog.Info("schema_migrations inicializado com migrations existentes", "count", len(knownMigrations))
-		return nil
+	} else if !seriesExists {
+		// schema_migrations tem entradas mas tabelas não existem: limpar e executar tudo
+		slog.Info("schema_migrations inconsistente (tabelas ausentes), resetando e executando todas as migrations")
+		_, _ = pool.Exec(ctx, `DELETE FROM schema_migrations`)
 	}
 
 	migrationsDir := "migrations"
@@ -1033,9 +1046,14 @@ func runMigrations(ctx context.Context, pool *pgxpool.Pool) error {
 		}
 		_, err = pool.Exec(ctx, string(sqlBytes))
 		if err != nil {
-			return err
+			// Se o erro for "already exists", pular (migration parcialmente aplicada)
+			if strings.Contains(err.Error(), "already exists") {
+				slog.Warn("migration parcialmente aplicada, pulando", "name", name, "err", err)
+			} else {
+				return err
+			}
 		}
-		_, err = pool.Exec(ctx, `INSERT INTO schema_migrations (name) VALUES ($1)`, name)
+		_, err = pool.Exec(ctx, `INSERT INTO schema_migrations (name) VALUES ($1) ON CONFLICT DO NOTHING`, name)
 		if err != nil {
 			return err
 		}

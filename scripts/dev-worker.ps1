@@ -22,7 +22,9 @@ if (-not $port) { $port = "8080" }
 
 Write-Host "Iniciando MangaShelf worker (Asynq/Redis) ..." -ForegroundColor Cyan
 Write-Host "DATABASE_URL: $((Get-Item -Path "env:DATABASE_URL").Value)" -ForegroundColor Gray
-Write-Host "REDIS_ADDR: $((Get-Item -Path "env:REDIS_ADDR").Value)" -ForegroundColor Gray
+$redisAddr = (Get-Item -Path "env:REDIS_ADDR" -ErrorAction SilentlyContinue).Value
+if (-not $redisAddr) { $redisAddr = "localhost:6379"; Set-Item -Path "env:REDIS_ADDR" -Value $redisAddr }
+Write-Host "REDIS_ADDR: $redisAddr" -ForegroundColor Gray
 
 Set-Location $rootDir
 go run ./cmd/worker

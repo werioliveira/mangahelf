@@ -1,11 +1,11 @@
 -- Seed test data: sample series and chapters
-INSERT INTO series (title, slug, synopsis, type, status, access, created_by)
-SELECT 'Naruto', 'naruto', 'Ninja em treinamento.', 'manga', 'ongoing', 'public',
+INSERT INTO series (title, slug, synopsis, type, status, access, group_id, created_by)
+SELECT 'Naruto', 'naruto', 'Ninja em treinamento.', 'manga', 'ongoing', 'public', (SELECT id FROM groups LIMIT 1),
        (SELECT id FROM users WHERE email='admin@mangashelf.local')
 WHERE NOT EXISTS (SELECT 1 FROM series WHERE slug='naruto');
 
-INSERT INTO series (title, slug, synopsis, type, status, access, created_by)
-SELECT 'One Piece', 'one-piece', 'Piratas em busca do tesouro.', 'manga', 'ongoing', 'public',
+INSERT INTO series (title, slug, synopsis, type, status, access, group_id, created_by)
+SELECT 'One Piece', 'one-piece', 'Piratas em busca do tesouro.', 'manga', 'ongoing', 'public', (SELECT id FROM groups LIMIT 1),
        (SELECT id FROM users WHERE email='admin@mangashelf.local')
 WHERE NOT EXISTS (SELECT 1 FROM series WHERE slug='one-piece');
 
