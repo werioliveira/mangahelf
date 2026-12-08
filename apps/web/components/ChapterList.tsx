@@ -17,6 +17,14 @@ type ChapterListProps = {
 
 const fmtDate = (iso: string) => new Date(iso).toLocaleDateString("pt-BR");
 
+const NEW_BADGE_TTL_HOURS = 12;
+
+function chapterWithinTtl(createdAt: string | undefined, ttlHours: number): boolean {
+  if (!createdAt) return false;
+  const diffHours = (Date.now() - new Date(createdAt).getTime()) / (1000 * 60 * 60);
+  return diffHours >= 0 && diffHours <= ttlHours;
+}
+
 export function ChapterList({ seriesId, seriesSlug, sort, search, readChapterIds }: ChapterListProps) {
   const { data, isLoading, error } = useSWR<Chapter[]>(
     seriesId ? `/chapters?series_id=${encodeURIComponent(seriesId)}` : null,
@@ -76,9 +84,10 @@ export function ChapterList({ seriesId, seriesSlug, sort, search, readChapterIds
 
   return (
     <div className="max-h-[520px] overflow-y-auto divide-y divide-border/60">
-      {chapters.map((c, i) => {
+      {chapters.map((c) => {
         const early = c.access === "early" && c.public_at;
         const isRead = readChapterIds.has(c.id);
+        const isNew = c.is_new && !isRead && chapterWithinTtl(c.created_at, NEW_BADGE_TTL_HOURS);
         return (
           <Link
             key={c.id}
@@ -86,7 +95,7 @@ export function ChapterList({ seriesId, seriesSlug, sort, search, readChapterIds
             className="group flex items-center justify-between px-5 py-3.5 hover:bg-secondary/50 transition-all cursor-pointer"
           >
             <div className="flex items-center gap-3 min-w-0">
-              {i === 0 && (
+              {isNew && (
                 <span className="flex-shrink-0 flex items-center gap-1 px-2 py-0.5 text-[10px] font-black text-accent bg-accent/10 border border-accent/20 rounded-md">
                   <Zap className="w-2.5 h-2.5" />
                   NOVO
