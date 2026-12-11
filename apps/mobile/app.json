@@ -1,0 +1,32 @@
+{
+  "expo": {
+    "name": "MangaShelf",
+    "slug": "mangashelf",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "mangashelf",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.mangashelf.app"
+    },
+    "android": {
+      "package": "com.mangashelf.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#0e0e13",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-image"
+    ]
+  }
+}

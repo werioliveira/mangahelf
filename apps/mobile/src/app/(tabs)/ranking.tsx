@@ -1,0 +1,118 @@
+import { useMemo } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image } from 'expo-image';
+import { router } from 'expo-router';
+import { rankingSeries } from '@/lib/mock';
+import { SectionHeader } from '@/components/SectionHeader';
+import { colors, radius, spacing } from '@/lib/theme';
+
+export default function RankingScreen() {
+  const ranking = useMemo(() => rankingSeries(10), []);
+
+  return (
+    <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
+      <SectionHeader icon="flame" title="Top 10" subtitle="Os mais populares da semana" />
+
+      <View style={styles.list}>
+        {ranking.map((series, index) => {
+          const rank = index + 1;
+          return (
+            <Pressable
+              key={series.id}
+              style={styles.row}
+              onPress={() => router.push(`/series/${series.slug}`)}
+              accessibilityRole="button"
+              accessibilityLabel={`${rank}. ${series.title}`}
+            >
+              <Text style={[styles.rankNumber, rank === 1 ? styles.rankFirst : null]}>
+                {rank}
+              </Text>
+              <Image
+                source={{ uri: series.coverUrl }}
+                style={styles.cover}
+                cachePolicy="memory-disk"
+                contentFit="cover"
+              />
+              <View style={styles.info}>
+                <Text style={styles.title} numberOfLines={1}>
+                  {series.title}
+                </Text>
+                <Text style={styles.meta} numberOfLines={1}>
+                  {series.type.toUpperCase()} • {series.genres.join(' • ')}
+                </Text>
+                <Text style={styles.meta}>{series.chapterCount} capítulos</Text>
+              </View>
+              <Text style={styles.rating}>★ {series.rating.toFixed(1)}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: {
+    flex: 1,
+    backgroundColor: colors.background,
+  },
+  content: {
+    padding: spacing.lg,
+    paddingBottom: spacing.xl,
+  },
+  heading: {
+    color: colors.text,
+    fontSize: 24,
+    fontWeight: '700',
+  },
+  subheading: {
+    color: colors.textMuted,
+    fontSize: 13,
+    marginTop: spacing.xs,
+  },
+  list: {
+    gap: spacing.sm,
+  },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: colors.surface,
+    borderRadius: radius.md,
+    padding: spacing.md,
+    gap: spacing.md,
+  },
+  rankNumber: {
+    color: colors.textMuted,
+    fontSize: 26,
+    fontWeight: '800',
+    width: 34,
+    textAlign: 'center',
+  },
+  rankFirst: {
+    color: colors.accent,
+  },
+  cover: {
+    width: 52,
+    height: 70,
+    borderRadius: radius.sm,
+    backgroundColor: colors.surfaceElevated,
+  },
+  info: {
+    flex: 1,
+  },
+  title: {
+    color: colors.text,
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  meta: {
+    color: colors.textMuted,
+    fontSize: 12,
+    marginTop: 2,
+  },
+  rating: {
+    color: colors.accent,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+});
