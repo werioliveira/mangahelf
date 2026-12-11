@@ -3150,6 +3150,10 @@ export interface operations {
         parameters: {
             query?: {
                 variant?: "full" | "thumb";
+                /** @description Dica de largura do cliente (mobile); alinhada ao preset imgproxy mais próximo acima. Tem precedência sobre variant. */
+                w?: number;
+                /** @description Formato de saída quando houver imgproxy (webp explícito na URL assinada) */
+                format?: "webp";
             };
             header?: never;
             path: {

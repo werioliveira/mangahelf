@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"strconv"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -82,6 +83,23 @@ func (h *ReaderHandler) pages(w http.ResponseWriter, r *http.Request) {
 		variant = "full"
 	}
 
+	// Dica de tamanho do cliente (mobile): ?w=<largura>&format=webp.
+	// `w` tem precedência sobre `variant` e é alinhado a um preset no builder.
+	width := 0
+	if ws := r.URL.Query().Get("w"); ws != "" {
+		parsedW, err := strconv.Atoi(ws)
+		if err != nil || parsedW <= 0 {
+			http.Error(w, "w invalido", http.StatusBadRequest)
+			return
+		}
+		width = parsedW
+	}
+	format := r.URL.Query().Get("format")
+	if format != "" && format != "webp" {
+		http.Error(w, "format nao suportado", http.StatusBadRequest)
+		return
+	}
+
 	// Resolver único de acesso (proteção VIP/early/vip_only)
 	can, err := h.accessSvc.CanRead(r.Context(), userID, chapterID)
 	if err != nil {
@@ -122,7 +140,13 @@ func (h *ReaderHandler) pages(w http.ResponseWriter, r *http.Request) {
 			Variant:    variant,
 			Access:     "public",
 		}
-		u, err := h.imageSvc.Build(r.Context(), pp, variant)
+		var u string
+		var err error
+		if width > 0 || format != "" {
+			u, err = h.imageSvc.BuildSized(r.Context(), pp, width, format)
+		} else {
+			u, err = h.imageSvc.Build(r.Context(), pp, variant)
+		}
 		if err != nil {
 			slog.Warn("pages Build URL erro", "chapterId", chapterID, "pageNumber", p.Number, "err", err)
 			u = ""

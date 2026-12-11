@@ -869,6 +869,18 @@ paths:
             type: string
             default: full
             enum: [full, thumb]
+        - in: query
+          name: w
+          description: Dica de largura do cliente (mobile); alinhada ao preset imgproxy mais próximo acima. Tem precedência sobre variant.
+          schema:
+            type: integer
+            minimum: 1
+        - in: query
+          name: format
+          description: Formato de saída quando houver imgproxy (webp explícito na URL assinada)
+          schema:
+            type: string
+            enum: [webp]
       responses:
         '200':
           description: Lista de páginas com URLs de imagem

@@ -17,13 +17,13 @@ import (
 )
 
 type Page struct {
-	ID          string    `json:"id"`
-	ChapterID   string    `json:"chapter_id"`
-	Number      int       `json:"number"`
-	StorageKey  string    `json:"storage_key"`
-	Width       int       `json:"width"`
-	Height      int       `json:"height"`
-	CreatedAt   string    `json:"created_at"`
+	ID         string `json:"id"`
+	ChapterID  string `json:"chapter_id"`
+	Number     int    `json:"number"`
+	StorageKey string `json:"storage_key"`
+	Width      int    `json:"width"`
+	Height     int    `json:"height"`
+	CreatedAt  string `json:"created_at"`
 }
 
 type PageService struct {
@@ -72,6 +72,24 @@ var variantWidth = map[string]int{
 	"original": 0,
 }
 
+// widthPresets são as larguras oferecidas ao imgproxy; `w` pedido pelo
+// cliente é sempre alinhado (snap) para o preset mais próximo acima.
+var widthPresets = []int{240, 480, 720, 1080, 1440, 1920}
+
+// SnapWidth alinha a largura pedida ao menor preset >= pedido
+// (limitado ao maior preset). w <= 0 retorna 0 (sem redimensionar).
+func SnapWidth(w int) int {
+	if w <= 0 {
+		return 0
+	}
+	for _, p := range widthPresets {
+		if w <= p {
+			return p
+		}
+	}
+	return widthPresets[len(widthPresets)-1]
+}
+
 func (b *ImageURLBuilder) Build(ctx context.Context, page ports.Page, variant string) (string, error) {
 	w, ok := variantWidth[variant]
 	if !ok {
@@ -87,7 +105,27 @@ func (b *ImageURLBuilder) Build(ctx context.Context, page ports.Page, variant st
 		if b.cfg.S3PublicBaseURL == "" {
 			return b.buildStatic(page, variant, w)
 		}
-		return b.buildImgproxy(page, variant, w)
+		return b.buildImgproxy(page, w, "")
+	default:
+		return "", fmt.Errorf("pipeline de imagem invalido: %s", b.cfg.ImagePipeline)
+	}
+}
+
+// BuildSized monta a URL assinada de uma página com largura (snap para o
+// preset) e formato opcionais — dica do cliente mobile (`w`/`format`).
+// Sem imgproxy, cai para a URL original via /api/pages (funciona igual).
+func (b *ImageURLBuilder) BuildSized(ctx context.Context, page ports.Page, width int, format string) (string, error) {
+	if format != "" && format != "webp" {
+		return "", fmt.Errorf("formato nao suportado: %s", format)
+	}
+	switch b.cfg.ImagePipeline {
+	case "static":
+		return b.buildStatic(page, "full", variantWidth["full"])
+	case "imgproxy":
+		if b.cfg.S3PublicBaseURL == "" {
+			return b.buildStatic(page, "full", variantWidth["full"])
+		}
+		return b.buildImgproxy(page, SnapWidth(width), format)
 	default:
 		return "", fmt.Errorf("pipeline de imagem invalido: %s", b.cfg.ImagePipeline)
 	}
@@ -116,16 +154,20 @@ func (b *ImageURLBuilder) buildStatic(page ports.Page, variant string, width int
 	return u.String(), nil
 }
 
-func (b *ImageURLBuilder) buildImgproxy(page ports.Page, variant string, width int) (string, error) {
+func (b *ImageURLBuilder) buildImgproxy(page ports.Page, width int, format string) (string, error) {
 	if b.cfg.ImgproxyBaseURL == "" {
 		return "", fmt.Errorf("IMGPROXY_BASE_URL nao definida")
 	}
 
-	// imgproxy path: /<width>x0/insecure/plain/s3://<bucket>/<storage_key> com assinatura HMAC
-	// path = /240x0/insecure/plain/s3://bucket/key ; signature = HMAC-SHA256(key/salt, path+expires)
+	// imgproxy path: /<width>x0/[format:webp/]insecure/plain/s3://<bucket>/<storage_key>
+	// com assinatura HMAC sobre path+expires (expiração curta cobre VIP/early).
 	size := fmt.Sprintf("%dx0", width) // 0 = altura automática (proporção mantida)
+	opts := ""
+	if format == "webp" {
+		opts = "/format:webp"
+	}
 	source := fmt.Sprintf("s3://%s/%s", b.cfg.S3Bucket, page.StorageKey)
-	path := fmt.Sprintf("/%s/insecure/plain/%s", size, source)
+	path := fmt.Sprintf("/%s%s/insecure/plain/%s", size, opts, source)
 
 	expires := strconv.FormatInt(time.Now().Add(15*time.Minute).Unix(), 10)
 	msg := path + expires
