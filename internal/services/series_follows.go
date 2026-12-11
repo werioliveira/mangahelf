@@ -9,7 +9,7 @@ import (
 )
 
 var (
-	ErrFollowUserNotFound = errors.New("user not found")
+	ErrFollowUserNotFound   = errors.New("user not found")
 	ErrFollowSeriesNotFound = errors.New("series not found")
 )
 
@@ -161,14 +161,25 @@ func (s *FollowService) ListFollows(ctx context.Context, userID string, cursor s
 }
 
 func (s *FollowService) GetFollowsToNotify(ctx context.Context) ([]SeriesFollowsToNotify, error) {
-	return s.getFollowsToNotify(ctx, "")
+	out, _, err := s.getFollowsToNotify(ctx, "", "", 0, false)
+	return out, err
 }
 
 func (s *FollowService) GetFollowsToNotifyForUser(ctx context.Context, userID string) ([]SeriesFollowsToNotify, error) {
-	return s.getFollowsToNotify(ctx, userID)
+	out, _, err := s.getFollowsToNotify(ctx, userID, "", 0, false)
+	return out, err
 }
 
-func (s *FollowService) getFollowsToNotify(ctx context.Context, userID string) ([]SeriesFollowsToNotify, error) {
+// GetFollowsToNotifyForUserPaged devolve as notificações do usuário com
+// paginação por cursor (chapter created_at DESC, chapter id DESC).
+func (s *FollowService) GetFollowsToNotifyForUserPaged(ctx context.Context, userID, cursor string, limit int) ([]SeriesFollowsToNotify, string, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	return s.getFollowsToNotify(ctx, userID, cursor, limit, true)
+}
+
+func (s *FollowService) getFollowsToNotify(ctx context.Context, userID, cursor string, limit int, paged bool) ([]SeriesFollowsToNotify, string, error) {
 	query := `
 		SELECT sf.user_id, sf.series_id, s.title, s.slug, s.cover_storage_key,
 		       c.number, c.title, c.id, c.created_at
@@ -180,14 +191,31 @@ func (s *FollowService) getFollowsToNotify(ctx context.Context, userID string) (
 		  AND c.public_at IS NOT NULL
 		  AND (c.number > sf.last_notified_chapter_number OR sf.last_notified_chapter_number = 0)`
 	args := []any{}
+	argIdx := 1
 	if userID != "" {
-		query += " AND sf.user_id = $1"
+		query += fmt.Sprintf(" AND sf.user_id = $%d", argIdx)
 		args = append(args, userID)
+		argIdx++
 	}
-	query += " ORDER BY c.public_at ASC"
+	if paged {
+		cursorTime, cursorID, hasCursor, err := ParseCursor(cursor)
+		if err != nil {
+			return nil, "", err
+		}
+		if hasCursor {
+			query += fmt.Sprintf(" AND (c.created_at, c.id) < ($%d, $%d)", argIdx, argIdx+1)
+			args = append(args, cursorTime, cursorID)
+			argIdx += 2
+		}
+		query += " ORDER BY c.created_at DESC, c.id DESC"
+		query += fmt.Sprintf(" LIMIT $%d", argIdx)
+		args = append(args, limit+1)
+	} else {
+		query += " ORDER BY c.public_at ASC"
+	}
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	defer rows.Close()
 
@@ -196,14 +224,27 @@ func (s *FollowService) getFollowsToNotify(ctx context.Context, userID string) (
 		var n SeriesFollowsToNotify
 		var coverKey sql.NullString
 		if err := rows.Scan(&n.UserID, &n.SeriesID, &n.SeriesTitle, &n.SeriesSlug, &coverKey, &n.ChapterNumber, &n.ChapterTitle, &n.ChapterID, &n.ChapterCreatedAt); err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		if coverKey.Valid {
 			n.CoverStorageKey = coverKey.String
 		}
 		out = append(out, n)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, "", err
+	}
+	nextCursor := ""
+	if paged && len(out) > limit {
+		out = out[:limit]
+		last := out[len(out)-1]
+		if t, err := time.Parse(time.RFC3339Nano, last.ChapterCreatedAt); err == nil {
+			nextCursor = EncodeCursor(t, last.ChapterID)
+		} else if t, err := time.Parse(time.RFC3339, last.ChapterCreatedAt); err == nil {
+			nextCursor = EncodeCursor(t, last.ChapterID)
+		}
+	}
+	return out, nextCursor, nil
 }
 
 func (s *FollowService) UpdateNotifiedUntil(ctx context.Context, userID, seriesID string, notifiedUntil time.Time, chapterNumber float64) error {

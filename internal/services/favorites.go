@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
 )
 
 type FavoriteService struct {
@@ -90,4 +91,56 @@ func (s *FavoriteService) ListSeriesIDs(ctx context.Context, userID string) ([]s
 		out = append(out, id)
 	}
 	return out, rows.Err()
+}
+
+// ListSeriesIDsPaged devolve os ids favoritos com paginação por cursor
+// (created_at DESC, series_id DESC).
+func (s *FavoriteService) ListSeriesIDsPaged(ctx context.Context, userID, cursor string, limit int) ([]string, string, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	cursorTime, cursorID, hasCursor, err := ParseCursor(cursor)
+	if err != nil {
+		return nil, "", err
+	}
+	query := `SELECT series_id, created_at FROM user_favorites WHERE user_id=$1`
+	args := []any{userID}
+	if hasCursor {
+		query += ` AND (created_at, series_id) < ($2, $3)`
+		args = append(args, cursorTime, cursorID)
+	}
+	query += ` ORDER BY created_at DESC, series_id DESC LIMIT $` + itoa(len(args)+1)
+	args = append(args, limit+1)
+
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, "", err
+	}
+	defer rows.Close()
+
+	type favRow struct {
+		id        string
+		createdAt time.Time
+	}
+	var page []favRow
+	for rows.Next() {
+		var r favRow
+		if err := rows.Scan(&r.id, &r.createdAt); err != nil {
+			return nil, "", err
+		}
+		page = append(page, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, "", err
+	}
+	nextCursor := ""
+	if len(page) > limit {
+		page = page[:limit]
+		nextCursor = EncodeCursor(page[len(page)-1].createdAt, page[len(page)-1].id)
+	}
+	out := make([]string, 0, len(page))
+	for _, r := range page {
+		out = append(out, r.id)
+	}
+	return out, nextCursor, nil
 }

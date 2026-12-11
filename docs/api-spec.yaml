@@ -646,15 +646,27 @@ paths:
           schema:
             type: string
             format: uuid
+        - in: query
+          name: cursor
+          description: Cursor opaco da página anterior (created_at+id, ordem decrescente). Presença de cursor/limit ativa o modo paginado.
+          schema:
+            type: string
+        - in: query
+          name: limit
+          description: Itens por página no modo paginado (padrão 50, máximo 100)
+          schema:
+            type: integer
       responses:
         '200':
-          description: Lista de capítulos
+          description: Lista de capítulos. Sem limit/cursor retorna o array completo (legado); com limit e/ou cursor retorna envelope {items, next_cursor}.
           content:
             application/json:
               schema:
                 type: array
                 items:
                   $ref: '#/components/schemas/Chapter'
+        '400':
+          description: limit ou cursor inválido
 
   /chapters/{id}:
     get:
@@ -1096,15 +1108,28 @@ paths:
       summary: Listar séries favoritas
       operationId: listFavorites
       security: [{}]
+      parameters:
+        - in: query
+          name: cursor
+          description: Cursor opaco da página anterior (favoritado_em+series_id, ordem decrescente). Presença de cursor/limit ativa o modo paginado.
+          schema:
+            type: string
+        - in: query
+          name: limit
+          description: Itens por página no modo paginado (padrão 50, máximo 100)
+          schema:
+            type: integer
       responses:
         '200':
-          description: Séries favoritas
+          description: Séries favoritas. Sem limit/cursor retorna o array completo (legado); com limit e/ou cursor retorna envelope {items, next_cursor}.
           content:
             application/json:
               schema:
                 type: array
                 items:
                   $ref: '#/components/schemas/Series'
+        '400':
+          description: limit ou cursor inválido
         '401':
           description: Não autenticado
 
@@ -1229,15 +1254,28 @@ paths:
       summary: Listar notificações de novos capítulos
       operationId: getNotifications
       security: [{}]
+      parameters:
+        - in: query
+          name: cursor
+          description: Cursor opaco da página anterior (capítulo criado_em+id, mais recentes primeiro). Presença de cursor/limit ativa o modo paginado.
+          schema:
+            type: string
+        - in: query
+          name: limit
+          description: Itens por página no modo paginado (padrão 50, máximo 100)
+          schema:
+            type: integer
       responses:
         '200':
-          description: Lista de notificações
+          description: Lista de notificações. Sem limit/cursor retorna o array completo (legado, mais antigos primeiro); com limit e/ou cursor retorna envelope {items, next_cursor} (mais recentes primeiro).
           content:
             application/json:
               schema:
                 type: array
                 items:
                   $ref: '#/components/schemas/NotificationItem'
+        '400':
+          description: limit ou cursor inválido
 
     patch:
       tags: [follows]

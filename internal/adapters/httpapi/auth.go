@@ -10,6 +10,7 @@ import (
 	"errors"
 	"net/http"
 	"net/mail"
+	"strconv"
 	"strings"
 	"time"
 
@@ -72,6 +73,30 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// paginationParams interpreta limit/cursor nas listagens pagináveis.
+// Sem nenhum dos dois, paged=false (resposta legada completa em array).
+// Com qualquer um deles, a resposta vira envelope {items, next_cursor}.
+func paginationParams(r *http.Request) (limit int, cursor string, paged bool, valid bool) {
+	q := r.URL.Query()
+	_, hasLimit := q["limit"]
+	_, hasCursor := q["cursor"]
+	if !hasLimit && !hasCursor {
+		return 0, "", false, true
+	}
+	limit = 50
+	if hasLimit {
+		n, err := strconv.Atoi(q.Get("limit"))
+		if err != nil || n <= 0 {
+			return 0, "", true, false
+		}
+		limit = n
+		if limit > 100 {
+			limit = 100
+		}
+	}
+	return limit, q.Get("cursor"), true, true
 }
 
 func decodeCreds(r *http.Request) (email, password string, ok bool) {

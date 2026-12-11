@@ -91,12 +91,12 @@ type FollowListResponse struct {
 }
 
 type FollowItem struct {
-	ID              string  `json:"id"`
-	SeriesID        string  `json:"seriesId"`
-	Title           string  `json:"title"`
-	Slug            string  `json:"slug"`
-	CoverStorageKey string  `json:"coverStorageKey"`
-	FollowedAt      string  `json:"followedAt"`
+	ID               string  `json:"id"`
+	SeriesID         string  `json:"seriesId"`
+	Title            string  `json:"title"`
+	Slug             string  `json:"slug"`
+	CoverStorageKey  string  `json:"coverStorageKey"`
+	FollowedAt       string  `json:"followedAt"`
 	LastNotifiedChap float64 `json:"lastNotifiedChapterNumber"`
 }
 
@@ -120,12 +120,12 @@ func (h *SeriesFollowsHandler) listFollows(w http.ResponseWriter, r *http.Reques
 			coverURL = h.mediaSvc.GetCoverURL(f.CoverStorageKey)
 		}
 		items = append(items, FollowItem{
-			ID:              f.SeriesID,
-			SeriesID:        f.SeriesID,
-			Title:           f.SeriesTitle,
-			Slug:            f.SeriesSlug,
-			CoverStorageKey: coverURL,
-			FollowedAt:      f.FollowedAt.Format("2006-01-02T15:04:05Z07:00"),
+			ID:               f.SeriesID,
+			SeriesID:         f.SeriesID,
+			Title:            f.SeriesTitle,
+			Slug:             f.SeriesSlug,
+			CoverStorageKey:  coverURL,
+			FollowedAt:       f.FollowedAt.Format("2006-01-02T15:04:05Z07:00"),
 			LastNotifiedChap: f.LastNotifiedChapterNumber,
 		})
 	}
@@ -133,18 +133,18 @@ func (h *SeriesFollowsHandler) listFollows(w http.ResponseWriter, r *http.Reques
 }
 
 type NotificationItem struct {
-	ID              string  `json:"id"`
-	Title           string  `json:"title"`
-	Message         string  `json:"message"`
-	Cover           string  `json:"cover,omitempty"`
-	MangaID         string  `json:"mangaId"`
-	Read            bool    `json:"read"`
-	ChapterNumber   float64 `json:"chapterNumber"`
-	ChapterTitle    string  `json:"chapterTitle"`
-	SeriesID        string  `json:"seriesId"`
-	SeriesTitle     string  `json:"seriesTitle"`
-	SeriesSlug      string  `json:"seriesSlug"`
-	CreatedAt       string  `json:"createdAt"`
+	ID            string  `json:"id"`
+	Title         string  `json:"title"`
+	Message       string  `json:"message"`
+	Cover         string  `json:"cover,omitempty"`
+	MangaID       string  `json:"mangaId"`
+	Read          bool    `json:"read"`
+	ChapterNumber float64 `json:"chapterNumber"`
+	ChapterTitle  string  `json:"chapterTitle"`
+	SeriesID      string  `json:"seriesId"`
+	SeriesTitle   string  `json:"seriesTitle"`
+	SeriesSlug    string  `json:"seriesSlug"`
+	CreatedAt     string  `json:"createdAt"`
 }
 
 func (h *SeriesFollowsHandler) getNotifications(w http.ResponseWriter, r *http.Request) {
@@ -153,13 +153,39 @@ func (h *SeriesFollowsHandler) getNotifications(w http.ResponseWriter, r *http.R
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	
+
+	limit, cursor, paged, valid := paginationParams(r)
+	if !valid {
+		http.Error(w, "limit invalido", http.StatusBadRequest)
+		return
+	}
+	if paged {
+		notifs, nextCursor, err := h.followSvc.GetFollowsToNotifyForUserPaged(r.Context(), userID, cursor, limit)
+		if err != nil {
+			if errors.Is(err, services.ErrInvalidCursor) {
+				http.Error(w, "cursor invalido", http.StatusBadRequest)
+				return
+			}
+			http.Error(w, "failed to fetch notifications", http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"items":       h.mapNotifications(notifs),
+			"next_cursor": nextCursor,
+		})
+		return
+	}
+
 	notifs, err := h.followSvc.GetFollowsToNotifyForUser(r.Context(), userID)
 	if err != nil {
 		http.Error(w, "failed to fetch notifications", http.StatusInternalServerError)
 		return
 	}
-	
+
+	writeJSON(w, http.StatusOK, h.mapNotifications(notifs))
+}
+
+func (h *SeriesFollowsHandler) mapNotifications(notifs []services.SeriesFollowsToNotify) []NotificationItem {
 	items := make([]NotificationItem, 0, len(notifs))
 	for _, n := range notifs {
 		coverURL := ""
@@ -181,7 +207,7 @@ func (h *SeriesFollowsHandler) getNotifications(w http.ResponseWriter, r *http.R
 			CreatedAt:     n.ChapterCreatedAt,
 		})
 	}
-	writeJSON(w, http.StatusOK, items)
+	return items
 }
 
 func formatChapterNumber(n float64) string {

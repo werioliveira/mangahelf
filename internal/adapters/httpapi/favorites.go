@@ -51,6 +51,42 @@ func (h *FavoritesHandler) listFavorites(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "nao autenticado", http.StatusUnauthorized)
 		return
 	}
+
+	limit, cursor, paged, valid := paginationParams(r)
+	if !valid {
+		http.Error(w, "limit invalido", http.StatusBadRequest)
+		return
+	}
+	if paged {
+		ids, nextCursor, err := h.favSvc.ListSeriesIDsPaged(r.Context(), userID, cursor, limit)
+		if err != nil {
+			if errors.Is(err, services.ErrInvalidCursor) {
+				http.Error(w, "cursor invalido", http.StatusBadRequest)
+				return
+			}
+			http.Error(w, "erro ao listar favoritos", http.StatusInternalServerError)
+			return
+		}
+		series, err := h.seriesSvc.GetByIDs(r.Context(), ids)
+		if err != nil {
+			http.Error(w, "erro ao buscar series", http.StatusInternalServerError)
+			return
+		}
+		// GetByIDs ordena por created_at da série; restaurar a ordem dos favoritos.
+		byID := make(map[string]services.Series, len(series))
+		for _, s := range series {
+			byID[s.ID] = s
+		}
+		items := make([]services.Series, 0, len(ids))
+		for _, id := range ids {
+			if s, found := byID[id]; found {
+				items = append(items, s)
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": nextCursor})
+		return
+	}
+
 	ids, err := h.favSvc.ListSeriesIDs(r.Context(), userID)
 	if err != nil {
 		http.Error(w, "erro ao listar favoritos", http.StatusInternalServerError)

@@ -14,10 +14,10 @@ import (
 )
 
 type CatalogHandler struct {
-	seriesSvc      *services.SeriesService
-	chapterSvc     *services.ChapterService
-	contentTagSvc  *services.ContentTagService
-	genreSvc       *services.GenreService
+	seriesSvc     *services.SeriesService
+	chapterSvc    *services.ChapterService
+	contentTagSvc *services.ContentTagService
+	genreSvc      *services.GenreService
 }
 
 func NewCatalogHandler(seriesSvc *services.SeriesService, chapterSvc *services.ChapterService, contentTagSvc *services.ContentTagService, genreSvc *services.GenreService) *CatalogHandler {
@@ -188,6 +188,27 @@ func (h *CatalogHandler) deleteSeries(w http.ResponseWriter, r *http.Request) {
 // --- Chapters ---
 
 func (h *CatalogHandler) listChapters(w http.ResponseWriter, r *http.Request) {
+	limit, cursor, paged, valid := paginationParams(r)
+	if !valid {
+		http.Error(w, "limit invalido", http.StatusBadRequest)
+		return
+	}
+	if paged {
+		list, nextCursor, err := h.chapterSvc.ListPaged(r.Context(), r.URL.Query().Get("series_id"), cursor, limit)
+		if err != nil {
+			if errors.Is(err, services.ErrInvalidCursor) {
+				http.Error(w, "cursor invalido", http.StatusBadRequest)
+				return
+			}
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if list == nil {
+			list = []services.Chapter{}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"items": list, "next_cursor": nextCursor})
+		return
+	}
 	list, err := h.chapterSvc.List(r.Context(), r.URL.Query().Get("series_id"), true)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -261,13 +282,13 @@ func (h *CatalogHandler) lookupChapter(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"id":         ch.ID,
-		"series_id":  ch.SeriesID,
-		"number":     ch.Number,
-		"title":      ch.Title,
-		"state":      ch.State,
-		"access":     ch.Access,
-		"public_at":  ch.PublicAt,
+		"id":        ch.ID,
+		"series_id": ch.SeriesID,
+		"number":    ch.Number,
+		"title":     ch.Title,
+		"state":     ch.State,
+		"access":    ch.Access,
+		"public_at": ch.PublicAt,
 	})
 }
 
@@ -322,10 +343,10 @@ func (h *CatalogHandler) ListFilters(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, filtersResponse{
-		Types:       toOptions(types),
-		Statuses:    toOptions(statuses),
-		Accesses:    toOptions(accesses),
-		Genres:      genres,
+		Types:    toOptions(types),
+		Statuses: toOptions(statuses),
+		Accesses: toOptions(accesses),
+		Genres:   genres,
 		SortOptions: []filterOption{
 			{Value: "relevance", Label: "Relevância"},
 			{Value: "views", Label: "Mais visualizados"},
@@ -342,5 +363,3 @@ func toOptions(values []string) []filterOption {
 	}
 	return out
 }
-
-

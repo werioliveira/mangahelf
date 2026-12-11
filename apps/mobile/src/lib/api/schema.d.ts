@@ -2930,6 +2930,10 @@ export interface operations {
         parameters: {
             query: {
                 series_id: string;
+                /** @description Cursor opaco da página anterior (created_at+id, ordem decrescente). Presença de cursor/limit ativa o modo paginado. */
+                cursor?: string;
+                /** @description Itens por página no modo paginado (padrão 50, máximo 100) */
+                limit?: number;
             };
             header?: never;
             path?: never;
@@ -2937,7 +2941,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Lista de capítulos */
+            /** @description Lista de capítulos. Sem limit/cursor retorna o array completo (legado); com limit e/ou cursor retorna envelope {items, next_cursor}. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2945,6 +2949,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Chapter"][];
                 };
+            };
+            /** @description limit ou cursor inválido */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -3318,14 +3329,19 @@ export interface operations {
     };
     listFavorites: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Cursor opaco da página anterior (favoritado_em+series_id, ordem decrescente). Presença de cursor/limit ativa o modo paginado. */
+                cursor?: string;
+                /** @description Itens por página no modo paginado (padrão 50, máximo 100) */
+                limit?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Séries favoritas */
+            /** @description Séries favoritas. Sem limit/cursor retorna o array completo (legado); com limit e/ou cursor retorna envelope {items, next_cursor}. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -3333,6 +3349,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Series"][];
                 };
+            };
+            /** @description limit ou cursor inválido */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Não autenticado */
             401: {
@@ -3498,14 +3521,19 @@ export interface operations {
     };
     getNotifications: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Cursor opaco da página anterior (capítulo criado_em+id, mais recentes primeiro). Presença de cursor/limit ativa o modo paginado. */
+                cursor?: string;
+                /** @description Itens por página no modo paginado (padrão 50, máximo 100) */
+                limit?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Lista de notificações */
+            /** @description Lista de notificações. Sem limit/cursor retorna o array completo (legado, mais antigos primeiro); com limit e/ou cursor retorna envelope {items, next_cursor} (mais recentes primeiro). */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -3513,6 +3541,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["NotificationItem"][];
                 };
+            };
+            /** @description limit ou cursor inválido */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

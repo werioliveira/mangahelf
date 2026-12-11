@@ -126,6 +126,20 @@ func (s *ChapterService) Create(ctx context.Context, in CreateChapterInput) (Cha
 }
 
 func (s *ChapterService) List(ctx context.Context, seriesID string, publicOnly bool) ([]Chapter, error) {
+	out, _, err := s.listInternal(ctx, seriesID, publicOnly, "", 0)
+	return out, err
+}
+
+// ListPaged lista capítulos publicados com paginação por cursor
+// (created_at DESC, id DESC). Retorna a próxima página e o cursor.
+func (s *ChapterService) ListPaged(ctx context.Context, seriesID, cursor string, limit int) ([]Chapter, string, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	return s.listInternal(ctx, seriesID, true, cursor, limit)
+}
+
+func (s *ChapterService) listInternal(ctx context.Context, seriesID string, publicOnly bool, cursor string, limit int) ([]Chapter, string, error) {
 	query := `		SELECT c.id, c.series_id, c.number, c.title, c.state, c.access, c.public_at, c.scheduled_at, c.has_conflict, c.number_ambiguous, c.created_at, c.updated_at FROM chapters c`
 	args := []any{}
 	conds := []string{}
@@ -137,13 +151,28 @@ func (s *ChapterService) List(ctx context.Context, seriesID string, publicOnly b
 		conds = append(conds, fmt.Sprintf("c.state=$%d", len(args)+1))
 		args = append(args, "published")
 	}
+	if limit > 0 {
+		cursorTime, cursorID, hasCursor, err := ParseCursor(cursor)
+		if err != nil {
+			return nil, "", err
+		}
+		if hasCursor {
+			conds = append(conds, fmt.Sprintf("(c.created_at, c.id) < ($%d, $%d)", len(args)+1, len(args)+2))
+			args = append(args, cursorTime, cursorID)
+		}
+	}
 	if len(conds) > 0 {
 		query += " WHERE " + strings.Join(conds, " AND ")
 	}
-	query += " ORDER BY c.created_at DESC"
+	if limit > 0 {
+		query += fmt.Sprintf(" ORDER BY c.created_at DESC, c.id DESC LIMIT $%d", len(args)+1)
+		args = append(args, limit+1)
+	} else {
+		query += " ORDER BY c.created_at DESC"
+	}
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	defer rows.Close()
 	var out []Chapter
@@ -152,7 +181,7 @@ func (s *ChapterService) List(ctx context.Context, seriesID string, publicOnly b
 		var pubAt, schedAt sql.NullTime
 		var hasConflict, numberAmbiguous sql.NullBool
 		if err := rows.Scan(&ch.ID, &ch.SeriesID, &ch.Number, &ch.Title, &ch.State, &ch.Access, &pubAt, &schedAt, &hasConflict, &numberAmbiguous, &ch.CreatedAt, &ch.UpdatedAt); err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		if pubAt.Valid {
 			ch.PublicAt = &pubAt.Time
@@ -172,7 +201,20 @@ func (s *ChapterService) List(ctx context.Context, seriesID string, publicOnly b
 		}
 		out = append(out, ch)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, "", err
+	}
+	nextCursor := ""
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+		last := out[len(out)-1]
+		if t, err := time.Parse(time.RFC3339Nano, last.CreatedAt); err == nil {
+			nextCursor = EncodeCursor(t, last.ID)
+		} else if t, err := time.Parse(time.RFC3339, last.CreatedAt); err == nil {
+			nextCursor = EncodeCursor(t, last.ID)
+		}
+	}
+	return out, nextCursor, nil
 }
 
 func (s *ChapterService) Get(ctx context.Context, id string) (Chapter, error) {
