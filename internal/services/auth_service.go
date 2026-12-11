@@ -12,9 +12,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
-	"github.com/mangashelf/mangashelf/internal/ports"
 	"github.com/alexedwards/scs/v2"
+	"github.com/google/uuid"
+	"github.com/mangashelf/mangashelf/internal/auth"
+	"github.com/mangashelf/mangashelf/internal/ports"
 	"golang.org/x/crypto/argon2"
 )
 
@@ -329,14 +330,64 @@ func (s *AuthService) SaveSession(w http.ResponseWriter, r *http.Request, userID
 	return nil
 }
 
+// CreateMobileSession cria uma sessão mobile e retorna o token Bearer em
+// claro uma única vez; no banco fica apenas o hash SHA-256.
+func (s *AuthService) CreateMobileSession(ctx context.Context, r *http.Request, userID string) (string, error) {
+	uid, err := uuid.Parse(userID)
+	if err != nil {
+		return "", err
+	}
+	token, err := auth.GenerateMobileToken()
+	if err != nil {
+		return "", err
+	}
+	sid := uuid.New()
+
+	ip := netip.MustParseAddr("127.0.0.1")
+	if remote, err := netip.ParseAddrPort(r.RemoteAddr); err == nil {
+		ip = remote.Addr()
+	}
+	deviceName := r.Header.Get("X-App-Version")
+	if deviceName == "" {
+		deviceName = r.UserAgent()
+	}
+	if len(deviceName) > 128 {
+		deviceName = deviceName[:128]
+	}
+
+	_, err = s.db.ExecContext(ctx,
+		`INSERT INTO user_sessions (id, user_id, auth_time, ip, user_agent, client_type, token_hash, device_name)
+		 VALUES ($1, $2, $3, $4, $5, 'mobile', $6, $7)`,
+		sid, uid, time.Now().UTC(), ip.String(), r.UserAgent(), auth.HashMobileToken(token), deviceName,
+	)
+	if err != nil {
+		return "", err
+	}
+	return token, nil
+}
+
 // UserIDFromSession extrai o ID do usuário da sessão.
+// Sessões mobile (Bearer) não têm cookie scs: vêm do Principal do contexto.
 func (s *AuthService) UserIDFromSession(r *http.Request) (string, bool) {
+	if p, ok := auth.PrincipalFromContext(r.Context()); ok && p.UserID != uuid.Nil {
+		return p.UserID.String(), true
+	}
 	uid := s.sm.GetString(r.Context(), "uid")
 	return uid, uid != ""
 }
 
 // ClearSession limpa a sessão do usuário e revoga a linha em user_sessions.
 func (s *AuthService) ClearSession(w http.ResponseWriter, r *http.Request) error {
+	// Sessão mobile: revoga a linha pelo sid do Principal, sem tocar no scs.
+	if p, ok := auth.PrincipalFromContext(r.Context()); ok && p.IsMobile() {
+		if p.SessionID != uuid.Nil {
+			s.db.ExecContext(r.Context(),
+				`UPDATE user_sessions SET revoked_at = now(), revoked_reason = 'logout' WHERE id = $1 AND client_type = 'mobile'`,
+				p.SessionID,
+			)
+		}
+		return nil
+	}
 	sid := s.sm.GetString(r.Context(), "sid")
 	if sid != "" {
 		if sidUUID, err := uuid.Parse(sid); err == nil {

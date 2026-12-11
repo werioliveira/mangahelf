@@ -142,6 +142,90 @@ paths:
         '500':
           description: Erro ao criar sessão
 
+  /auth/mobile/register:
+    post:
+      tags: [auth]
+      summary: Registrar usuário no app mobile (retorna token Bearer uma única vez)
+      operationId: authMobileRegister
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+      responses:
+        '201':
+          description: Usuário criado, sessão mobile criada
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token:
+                    type: string
+                    description: Token Bearer opaco da sessão mobile (mostrado uma única vez)
+                  user_id:
+                    type: string
+                    format: uuid
+                  email:
+                    type: string
+        '400':
+          description: Corpo inválido, email já cadastrado ou senha curta
+        '429':
+          description: Rate limit excedido
+        '500':
+          description: Erro interno
+
+  /auth/mobile/login:
+    post:
+      tags: [auth]
+      summary: Login no app mobile (retorna token Bearer uma única vez)
+      operationId: authMobileLogin
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+      responses:
+        '200':
+          description: Login efetuado, sessão mobile criada
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token:
+                    type: string
+                    description: Token Bearer opaco da sessão mobile (mostrado uma única vez)
+                  user_id:
+                    type: string
+                    format: uuid
+                  email:
+                    type: string
+        '401':
+          description: Credenciais inválidas
+        '429':
+          description: Rate limit excedido
+        '500':
+          description: Erro interno
+
   /auth/logout:
     post:
       tags: [auth]
@@ -3195,6 +3279,10 @@ components:
       in: cookie
       name: session
       description: Sessão de autenticação via cookie
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Token opaco de sessão mobile (prefixo msm_); aceito somente para sessões client_type=mobile
 
   schemas:
     Session:
@@ -3213,6 +3301,11 @@ components:
         auth_time:
           type: string
           format: date-time
+        client_type:
+          type: string
+          enum: [web, mobile]
+        device_name:
+          type: string
         current:
           type: boolean
 

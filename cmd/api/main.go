@@ -843,7 +843,7 @@ func rateLimitMiddleware(authCfg auth.Config, sm *scs.SessionManager) func(http.
 			ip := auth.ClientIP(r, authCfg.TrustedProxies, authCfg.ClientIPHeader)
 
 			switch {
-			case path == "/auth/login" && r.Method == http.MethodPost:
+			case (path == "/auth/login" || path == "/auth/mobile/login") && r.Method == http.MethodPost:
 				email := extractEmailFromBody(r)
 				emailHash := ""
 				if email != "" && len(hmacKey) > 0 {
@@ -858,7 +858,7 @@ func rateLimitMiddleware(authCfg auth.Config, sm *scs.SessionManager) func(http.
 					http.Error(w, "rate limited", http.StatusTooManyRequests)
 					return
 				}
-			case path == "/auth/register" && r.Method == http.MethodPost:
+			case (path == "/auth/register" || path == "/auth/mobile/register") && r.Method == http.MethodPost:
 				keys := auth.RegisterKeys(ip)
 				if d, _ := limiter.AllowAll(r.Context(), keys); !d.Allowed {
 					w.Header().Set("Retry-After", d.RetryAfter.String())

@@ -9,13 +9,12 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgconn"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/jackc/pgconn"
 )
 
-var (
-)
+var ()
 
 type Queries struct {
 	db *pgxpool.Pool
@@ -161,6 +160,26 @@ func (q *Queries) InsertUserSession(ctx context.Context, sid, userID uuid.UUID, 
 }
 
 func (q *Queries) SessionPrincipal(ctx context.Context, sid uuid.UUID) (*SessionPrincipalRow, error) {
+	row := q.db.QueryRow(ctx,
+		`SELECT us.id, us.user_id, u.status, us.auth_time, us.mfa_at, us.revoked_at, us.revoked_reason, us.ip, us.user_agent, us.last_seen_at, us.client_type
+		 FROM user_sessions us
+		 JOIN users u ON u.id = us.user_id
+		 WHERE us.id = $1`, sid)
+	return scanSessionPrincipal(row)
+}
+
+// MobileSessionPrincipalByTokenHash busca a sessão mobile pelo hash SHA-256
+// do token Bearer. Só sessões client_type='mobile' são retornadas.
+func (q *Queries) MobileSessionPrincipalByTokenHash(ctx context.Context, tokenHash []byte) (*SessionPrincipalRow, error) {
+	row := q.db.QueryRow(ctx,
+		`SELECT us.id, us.user_id, u.status, us.auth_time, us.mfa_at, us.revoked_at, us.revoked_reason, us.ip, us.user_agent, us.last_seen_at, us.client_type
+		 FROM user_sessions us
+		 JOIN users u ON u.id = us.user_id
+		 WHERE us.token_hash = $1 AND us.client_type = 'mobile'`, tokenHash)
+	return scanSessionPrincipal(row)
+}
+
+func scanSessionPrincipal(row pgx.Row) (*SessionPrincipalRow, error) {
 	var r SessionPrincipalRow
 	var mfaAt sql.NullTime
 	var revokedAt sql.NullTime
@@ -168,12 +187,9 @@ func (q *Queries) SessionPrincipal(ctx context.Context, sid uuid.UUID) (*Session
 	var ipStr sql.NullString
 	var revokedReason sql.NullString
 	var userAgent sql.NullString
-	err := q.db.QueryRow(ctx,
-		`SELECT us.id, us.user_id, u.status, us.auth_time, us.mfa_at, us.revoked_at, us.revoked_reason, us.ip, us.user_agent, us.last_seen_at
-		 FROM user_sessions us
-		 JOIN users u ON u.id = us.user_id
-		 WHERE us.id = $1`, sid).Scan(
-		&r.SID, &r.UserID, &r.Status, &r.AuthTime, &mfaAt, &revokedAt, &revokedReason, &ipStr, &userAgent, &lastSeenAt)
+	var clientType sql.NullString
+	err := row.Scan(
+		&r.SID, &r.UserID, &r.Status, &r.AuthTime, &mfaAt, &revokedAt, &revokedReason, &ipStr, &userAgent, &lastSeenAt, &clientType)
 	if err == pgx.ErrNoRows {
 		return nil, ErrSessionNotFound
 	}
@@ -199,6 +215,9 @@ func (q *Queries) SessionPrincipal(ctx context.Context, sid uuid.UUID) (*Session
 	}
 	if userAgent.Valid {
 		r.UserAgent = userAgent.String
+	}
+	if clientType.Valid {
+		r.ClientType = clientType.String
 	}
 	return &r, nil
 }
@@ -429,6 +448,7 @@ type SessionPrincipalRow struct {
 	IP            netip.Addr
 	UserAgent     string
 	LastSeenAt    *time.Time
+	ClientType    string
 }
 
 type User struct {

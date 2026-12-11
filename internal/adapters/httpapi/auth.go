@@ -15,6 +15,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/mangashelf/mangashelf/internal/auth"
 	"github.com/mangashelf/mangashelf/internal/authz"
 	"github.com/mangashelf/mangashelf/internal/services"
 )
@@ -52,6 +53,8 @@ func (h *AuthHandler) passwordMinLength(ctx context.Context) int {
 func (h *AuthHandler) RegisterRoutes(r *authz.Router) {
 	r.HandlePolicy(http.MethodPost, "/auth/register", authz.Public(), h.register)
 	r.HandlePolicy(http.MethodPost, "/auth/login", authz.Public(), h.login)
+	r.HandlePolicy(http.MethodPost, "/auth/mobile/register", authz.Public(), h.mobileRegister)
+	r.HandlePolicy(http.MethodPost, "/auth/mobile/login", authz.Public(), h.mobileLogin)
 	r.HandlePolicy(http.MethodPost, "/auth/logout", authz.Authenticated(), h.logout)
 	r.HandlePolicy(http.MethodGet, "/auth/me", authz.Public(), h.me)
 	r.HandlePolicy(http.MethodGet, "/auth/sessions", authz.Authenticated(), h.listSessions)
@@ -122,6 +125,56 @@ func (h *AuthHandler) login(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"user_id": u.ID, "email": u.Email})
 }
 
+func (h *AuthHandler) mobileRegister(w http.ResponseWriter, r *http.Request) {
+	email, password, ok := decodeCreds(r)
+	if !ok {
+		http.Error(w, "body invalido", http.StatusBadRequest)
+		return
+	}
+	if min := h.passwordMinLength(r.Context()); min > 0 && len(password) < min {
+		http.Error(w, "senha muito curta", http.StatusBadRequest)
+		return
+	}
+	u, err := h.svc.Register(r.Context(), email, "", password)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	token, err := h.svc.CreateMobileSession(r.Context(), r, u.ID)
+	if err != nil {
+		http.Error(w, "erro ao criar sessao", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]string{"token": token, "user_id": u.ID, "email": u.Email})
+}
+
+func (h *AuthHandler) mobileLogin(w http.ResponseWriter, r *http.Request) {
+	email, password, ok := decodeCreds(r)
+	if !ok {
+		http.Error(w, "body invalido", http.StatusBadRequest)
+		return
+	}
+	u, err := h.svc.Login(r.Context(), email, password, r.RemoteAddr, r.UserAgent())
+	if err != nil {
+		http.Error(w, "credenciais invalidas", http.StatusUnauthorized)
+		return
+	}
+	token, err := h.svc.CreateMobileSession(r.Context(), r, u.ID)
+	if err != nil {
+		http.Error(w, "erro ao criar sessao", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"token": token, "user_id": u.ID, "email": u.Email})
+}
+
+// currentSessionID retorna o sid da sessão corrente (cookie web ou Bearer mobile).
+func (h *AuthHandler) currentSessionID(r *http.Request) string {
+	if p, ok := auth.PrincipalFromContext(r.Context()); ok && p.SessionID != uuid.Nil {
+		return p.SessionID.String()
+	}
+	return h.svc.SM().GetString(r.Context(), "sid")
+}
+
 func (h *AuthHandler) logout(w http.ResponseWriter, r *http.Request) {
 	if err := h.svc.ClearSession(w, r); err != nil {
 		http.Error(w, "erro ao encerrar sessao", http.StatusInternalServerError)
@@ -152,7 +205,7 @@ func (h *AuthHandler) listSessions(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rows, err := h.svc.DB().QueryContext(r.Context(),
-		`SELECT id, user_agent, ip, last_seen_at, auth_time
+		`SELECT id, user_agent, ip, last_seen_at, auth_time, client_type, COALESCE(device_name, '')
 		 FROM user_sessions WHERE user_id = $1 AND revoked_at IS NULL
 		 ORDER BY last_seen_at DESC`,
 		userID,
@@ -169,16 +222,18 @@ func (h *AuthHandler) listSessions(w http.ResponseWriter, r *http.Request) {
 		IP         string    `json:"ip"`
 		LastSeenAt time.Time `json:"last_seen_at"`
 		AuthTime   time.Time `json:"auth_time"`
+		ClientType string    `json:"client_type"`
+		DeviceName string    `json:"device_name"`
 		Current    bool      `json:"current"`
 	}
 
 	var sessions []sessionInfo
-	currentSID := h.svc.SM().GetString(r.Context(), "sid")
+	currentSID := h.currentSessionID(r)
 	for rows.Next() {
 		var s sessionInfo
 		var id uuid.UUID
 		var ip sql.NullString
-		if err := rows.Scan(&id, &s.UserAgent, &ip, &s.LastSeenAt, &s.AuthTime); err != nil {
+		if err := rows.Scan(&id, &s.UserAgent, &ip, &s.LastSeenAt, &s.AuthTime, &s.ClientType, &s.DeviceName); err != nil {
 			http.Error(w, "erro ao listar sessoes", http.StatusInternalServerError)
 			return
 		}
@@ -260,7 +315,7 @@ func (h *AuthHandler) revokeOthers(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "usuario invalido", http.StatusBadRequest)
 		return
 	}
-	currentSID := h.svc.SM().GetString(r.Context(), "sid")
+	currentSID := h.currentSessionID(r)
 	var exceptSID *uuid.UUID
 	if currentSID != "" {
 		if sid, err := uuid.Parse(currentSID); err == nil {
@@ -460,9 +515,15 @@ func generateSetupToken(n int) (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-
-func (h *AuthHandler) mfaTotpBegin(w http.ResponseWriter, r *http.Request) { writeJSON(w, 501, map[string]string{"error":"not implemented"}) }
-func (h *AuthHandler) mfaTotpConfirm(w http.ResponseWriter, r *http.Request) { writeJSON(w, 501, map[string]string{"error":"not implemented"}) }
-func (h *AuthHandler) mfaVerify(w http.ResponseWriter, r *http.Request) { writeJSON(w, 501, map[string]string{"error":"not implemented"}) }
-func (h *AuthHandler) reauth(w http.ResponseWriter, r *http.Request) { writeJSON(w, 501, map[string]string{"error":"not implemented"}) }
-
+func (h *AuthHandler) mfaTotpBegin(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, 501, map[string]string{"error": "not implemented"})
+}
+func (h *AuthHandler) mfaTotpConfirm(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, 501, map[string]string{"error": "not implemented"})
+}
+func (h *AuthHandler) mfaVerify(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, 501, map[string]string{"error": "not implemented"})
+}
+func (h *AuthHandler) reauth(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, 501, map[string]string{"error": "not implemented"})
+}

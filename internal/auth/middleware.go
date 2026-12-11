@@ -22,11 +22,17 @@ var (
 )
 
 type Principal struct {
-	UserID    uuid.UUID
-	SessionID uuid.UUID
-	Status    string
-	AuthTime  time.Time
-	MFAAt     *time.Time
+	UserID     uuid.UUID
+	SessionID  uuid.UUID
+	Status     string
+	AuthTime   time.Time
+	MFAAt      *time.Time
+	ClientType string
+}
+
+// IsMobile reports whether the principal came from a mobile Bearer session.
+func (p *Principal) IsMobile() bool {
+	return p != nil && p.ClientType == ClientTypeMobile
 }
 
 func WithPrincipal(ctx context.Context, p *Principal) context.Context {
@@ -51,6 +57,39 @@ func NewMiddleware(sm *scs.SessionManager, cfg Config, q *Queries) *Middleware {
 func (m *Middleware) Authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
+
+		// Bearer: aceito somente para sessões mobile (token opaco msm_).
+		// Cookie roubado como Bearer não tem o prefixo/hash mobile -> 401.
+		if token, present := BearerToken(r); present {
+			if r.Header.Get("Origin") != "" {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+			if !IsMobileToken(token) {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+			row, err := m.q.MobileSessionPrincipalByTokenHash(ctx, HashMobileToken(token))
+			switch {
+			case errors.Is(err, ErrSessionNotFound):
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			case err != nil:
+				log.Printf("MobileSessionPrincipal error: %v", err)
+				http.Error(w, "internal error", http.StatusInternalServerError)
+				return
+			}
+			if row.RevokedAt != nil || row.Status != "active" ||
+				MobileSessionExpired(row.AuthTime, row.LastSeenAt, time.Now().UTC()) {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+			m.touchLastSeen(ctx, row)
+			p := principalFromRow(row)
+			next.ServeHTTP(w, r.WithContext(WithPrincipal(ctx, p)))
+			return
+		}
+
 		sid := m.sm.GetString(ctx, "sid")
 		uid := m.sm.GetString(ctx, "uid")
 
@@ -73,10 +112,10 @@ func (m *Middleware) Authenticate(next http.Handler) http.Handler {
 				m.sm.Destroy(ctx)
 				next.ServeHTTP(w, r)
 				return
-		case err != nil:
-			log.Printf("SessionPrincipal error: %v", err)
-			http.Error(w, "internal error", http.StatusInternalServerError)
-			return
+			case err != nil:
+				log.Printf("SessionPrincipal error: %v", err)
+				http.Error(w, "internal error", http.StatusInternalServerError)
+				return
 			}
 
 			if row.RevokedAt != nil || row.Status != "active" || sessionExpired(row, m.cfg) {
@@ -85,20 +124,16 @@ func (m *Middleware) Authenticate(next http.Handler) http.Handler {
 				return
 			}
 
+			// Cookie só vale para sessões web; sessão mobile nunca autentica por cookie.
+			if row.ClientType == ClientTypeMobile {
+				m.sm.Destroy(ctx)
+				next.ServeHTTP(w, r)
+				return
+			}
+
 			m.touchLastSeen(ctx, row)
 
-			var mfaAt *time.Time
-			if row.MFAAt != nil {
-				mfaAt = row.MFAAt
-			}
-
-			p := &Principal{
-				UserID:    row.UserID,
-				SessionID: row.SID,
-				Status:    row.Status,
-				AuthTime:  row.AuthTime,
-				MFAAt:     mfaAt,
-			}
+			p := principalFromRow(row)
 			next.ServeHTTP(w, r.WithContext(WithPrincipal(ctx, p)))
 			return
 		}
@@ -111,11 +146,12 @@ func (m *Middleware) Authenticate(next http.Handler) http.Handler {
 			return
 		}
 		p := &Principal{
-			UserID:    uidUUID,
-			SessionID: uuid.Nil,
-			Status:    "active",
-			AuthTime:  time.Now().UTC(),
-			MFAAt:     nil,
+			UserID:     uidUUID,
+			SessionID:  uuid.Nil,
+			Status:     "active",
+			AuthTime:   time.Now().UTC(),
+			MFAAt:      nil,
+			ClientType: ClientTypeWeb,
 		}
 		next.ServeHTTP(w, r.WithContext(WithPrincipal(ctx, p)))
 	})
@@ -163,6 +199,21 @@ func (m *Middleware) touchLastSeen(ctx context.Context, row *SessionPrincipalRow
 	}
 	if time.Since(*row.LastSeenAt) > time.Minute {
 		m.q.TouchSession(ctx, row.SID)
+	}
+}
+
+func principalFromRow(row *SessionPrincipalRow) *Principal {
+	clientType := row.ClientType
+	if clientType == "" {
+		clientType = ClientTypeWeb
+	}
+	return &Principal{
+		UserID:     row.UserID,
+		SessionID:  row.SID,
+		Status:     row.Status,
+		AuthTime:   row.AuthTime,
+		MFAAt:      row.MFAAt,
+		ClientType: clientType,
 	}
 }
 

@@ -38,6 +38,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/mobile/register": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Registrar usuário no app mobile (retorna token Bearer uma única vez) */
+        post: operations["authMobileRegister"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/mobile/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Login no app mobile (retorna token Bearer uma única vez) */
+        post: operations["authMobileLogin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/logout": {
         parameters: {
             query?: never;
@@ -1761,6 +1795,9 @@ export interface components {
             last_seen_at?: string;
             /** Format: date-time */
             auth_time?: string;
+            /** @enum {string} */
+            client_type?: "web" | "mobile";
+            device_name?: string;
             current?: boolean;
         };
         Series: {
@@ -2265,6 +2302,116 @@ export interface operations {
                 content?: never;
             };
             /** @description Erro ao criar sessão */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    authMobileRegister: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: email */
+                    email: string;
+                    password: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Usuário criado, sessão mobile criada */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description Token Bearer opaco da sessão mobile (mostrado uma única vez) */
+                        token?: string;
+                        /** Format: uuid */
+                        user_id?: string;
+                        email?: string;
+                    };
+                };
+            };
+            /** @description Corpo inválido, email já cadastrado ou senha curta */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Rate limit excedido */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Erro interno */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    authMobileLogin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: email */
+                    email: string;
+                    password: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Login efetuado, sessão mobile criada */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description Token Bearer opaco da sessão mobile (mostrado uma única vez) */
+                        token?: string;
+                        /** Format: uuid */
+                        user_id?: string;
+                        email?: string;
+                    };
+                };
+            };
+            /** @description Credenciais inválidas */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Rate limit excedido */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Erro interno */
             500: {
                 headers: {
                     [name: string]: unknown;

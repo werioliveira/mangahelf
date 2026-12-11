@@ -23,7 +23,8 @@ func generateToken(n int) (string, error) {
 // isentas apenas do token CSRF (não de Origin/Fetch-Metadata/Content-Type).
 func isExemptRoute(path string) bool {
 	switch path {
-	case "/auth/login", "/auth/register", "/auth/passkey/login/begin", "/auth/passkey/login/finish",
+	case "/auth/login", "/auth/register", "/auth/mobile/login", "/auth/mobile/register",
+		"/auth/passkey/login/begin", "/auth/passkey/login/finish",
 		"/auth/password/forgot", "/auth/password/reset", "/auth/mfa/verify", "/auth/email/verify",
 		"/auth/email/resend", "/setup":
 		return true
@@ -37,15 +38,25 @@ func isExemptRoute(path string) bool {
 // (Sec-Fetch-Site), Origin na allowlist e Content-Type: application/json.
 func CSRFMiddleware(cfg Config, sm *scs.SessionManager) func(http.Handler) http.Handler {
 	exempt := map[string]bool{
-		"/auth/login":                 true,
-		"/auth/register":              true,
-		"/auth/passkey/login/begin":   true,
-		"/auth/passkey/login/finish":  true,
-		"/setup":                      true,
+		"/auth/login":                true,
+		"/auth/register":             true,
+		"/auth/mobile/login":         true,
+		"/auth/mobile/register":      true,
+		"/auth/passkey/login/begin":  true,
+		"/auth/passkey/login/finish": true,
+		"/setup":                     true,
 	}
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// Bearer válido de sessão mobile é imune a CSRF e não usa cookie:
+			// dispensa token CSRF, Fetch Metadata e Origin (Origin+Bearer já
+			// foi rejeitado com 401 no middleware de autenticação).
+			if p, ok := PrincipalFromContext(r.Context()); ok && p.IsMobile() {
+				next.ServeHTTP(w, r)
+				return
+			}
+
 			// Sempre garante/rotaciona o token CSRF na sessão para requisições seguras.
 			if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions {
 				token := sm.GetString(r.Context(), "csrf")
