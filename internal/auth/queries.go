@@ -31,18 +31,20 @@ func (q *Queries) ExecContext(ctx context.Context, query string, args ...interfa
 
 func (q *Queries) GetUserByEmail(ctx context.Context, email string) (*User, error) {
 	var u User
+	var username sql.NullString
 	var passwordHash sql.NullString
 	var emailVerifiedAt sql.NullTime
 	err := q.db.QueryRow(ctx,
 		`SELECT id, email, email_verified_at, username, password_hash, status, created_at, updated_at
 		 FROM users WHERE email = $1`, email).Scan(
-		&u.ID, &u.Email, &emailVerifiedAt, &u.Username, &passwordHash, &u.Status, &u.CreatedAt, &u.UpdatedAt)
+		&u.ID, &u.Email, &emailVerifiedAt, &username, &passwordHash, &u.Status, &u.CreatedAt, &u.UpdatedAt)
 	if err == pgx.ErrNoRows {
 		return nil, ErrUserNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
+	u.Username = username.String
 	if passwordHash.Valid {
 		u.PasswordHash = &passwordHash.String
 	}
@@ -54,18 +56,20 @@ func (q *Queries) GetUserByEmail(ctx context.Context, email string) (*User, erro
 
 func (q *Queries) GetUserByUsername(ctx context.Context, username string) (*User, error) {
 	var u User
+	var usernameVal sql.NullString
 	var passwordHash sql.NullString
 	var emailVerifiedAt sql.NullTime
 	err := q.db.QueryRow(ctx,
 		`SELECT id, email, email_verified_at, username, password_hash, status, created_at, updated_at
 		 FROM users WHERE username = $1`, username).Scan(
-		&u.ID, &u.Email, &emailVerifiedAt, &u.Username, &passwordHash, &u.Status, &u.CreatedAt, &u.UpdatedAt)
+		&u.ID, &u.Email, &emailVerifiedAt, &usernameVal, &passwordHash, &u.Status, &u.CreatedAt, &u.UpdatedAt)
 	if err == pgx.ErrNoRows {
 		return nil, ErrUserNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
+	u.Username = usernameVal.String
 	if passwordHash.Valid {
 		u.PasswordHash = &passwordHash.String
 	}
@@ -77,18 +81,20 @@ func (q *Queries) GetUserByUsername(ctx context.Context, username string) (*User
 
 func (q *Queries) GetUserByID(ctx context.Context, id uuid.UUID) (*User, error) {
 	var u User
+	var username sql.NullString
 	var passwordHash sql.NullString
 	var emailVerifiedAt sql.NullTime
 	err := q.db.QueryRow(ctx,
 		`SELECT id, email, email_verified_at, username, password_hash, status, created_at, updated_at
 		 FROM users WHERE id = $1`, id).Scan(
-		&u.ID, &u.Email, &emailVerifiedAt, &u.Username, &passwordHash, &u.Status, &u.CreatedAt, &u.UpdatedAt)
+		&u.ID, &u.Email, &emailVerifiedAt, &username, &passwordHash, &u.Status, &u.CreatedAt, &u.UpdatedAt)
 	if err == pgx.ErrNoRows {
 		return nil, ErrUserNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
+	u.Username = username.String
 	if passwordHash.Valid {
 		u.PasswordHash = &passwordHash.String
 	}

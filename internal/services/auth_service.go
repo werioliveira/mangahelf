@@ -157,13 +157,14 @@ func (s *AuthService) Register(ctx context.Context, email, name, password string
 // GetUserByID busca um usuário por ID
 func (s *AuthService) GetUserByID(ctx context.Context, userID string) (*ports.User, error) {
 	var u ports.User
+	var name sql.NullString
 	var passwordHash sql.NullString
 	var status string
 
 	err := s.db.QueryRowContext(ctx,
 		`SELECT id, email, username, password_hash, status FROM users WHERE id = $1`,
 		userID,
-	).Scan(&u.ID, &u.Email, &u.Name, &passwordHash, &status)
+	).Scan(&u.ID, &u.Email, &name, &passwordHash, &status)
 
 	if err != nil {
 		if err == sql.ErrNoRows {
@@ -172,6 +173,9 @@ func (s *AuthService) GetUserByID(ctx context.Context, userID string) (*ports.Us
 		return nil, err
 	}
 
+	if name.Valid {
+		u.Name = name.String
+	}
 	if passwordHash.Valid {
 		u.PasswordHash = passwordHash.String
 	}
