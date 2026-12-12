@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -9,8 +9,16 @@ import {
 } from 'react-native';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
-import { CONTINUE_READING, seriesBySlug } from '@/lib/mock';
+import { CONTINUE_READING, seriesBySlug, type MockSeries } from '@/lib/mock';
 import { useLibraryStore } from '@/lib/store';
+import { useApiMode } from '@/lib/useApiMode';
+import {
+  fetchFavorites,
+  fetchFollows,
+  fetchReadingHistory,
+  mapReadingHistoryItem,
+  type ApiHistoryEntry,
+} from '@/lib/api/services';
 import { formatBytes } from '@/lib/downloads';
 import { SeriesCard } from '@/components/SeriesCard';
 import { SectionHeader } from '@/components/SectionHeader';
@@ -19,38 +27,106 @@ import { colors, radius, spacing } from '@/lib/theme';
 export default function LibraryScreen() {
   const { width } = useWindowDimensions();
   const cardWidth = Math.floor((width - spacing.lg * 2 - spacing.md * 2) / 3);
+  const apiMode = useApiMode();
+  const user = useLibraryStore((state) => state.user);
 
   const favorites = useLibraryStore((state) => state.favorites);
   const following = useLibraryStore((state) => state.following);
   const progress = useLibraryStore((state) => state.progress);
   const downloads = useLibraryStore((state) => state.downloads);
+  const setFavorites = useLibraryStore((state) => state.setFavorites);
+  const setFollowing = useLibraryStore((state) => state.setFollowing);
+
+  const [apiFavorites, setApiFavorites] = useState<MockSeries[] | null>(null);
+  const [apiFollowing, setApiFollowing] = useState<MockSeries[] | null>(null);
+  const [apiHistory, setApiHistory] = useState<ApiHistoryEntry[] | null>(null);
+
+  useEffect(() => {
+    if (!apiMode || !user) {
+      return;
+    }
+    let cancelled = false;
+    Promise.allSettled([
+      fetchFavorites(),
+      fetchFollows(undefined, 50),
+      fetchReadingHistory(undefined, 20),
+    ]).then(([favsRes, followsRes, historyRes]) => {
+      if (cancelled) {
+        return;
+      }
+      if (favsRes.status === 'fulfilled') {
+        setApiFavorites(favsRes.value);
+        setFavorites(favsRes.value.map((s) => s.slug));
+      }
+      if (followsRes.status === 'fulfilled') {
+        setApiFollowing(followsRes.value);
+        setFollowing(followsRes.value.map((s) => s.slug));
+      }
+      if (historyRes.status === 'fulfilled') {
+        setApiHistory(historyRes.value.map(mapReadingHistoryItem));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [apiMode, user, setFavorites, setFollowing]);
 
   const continueItems = useMemo(() => {
-    const merged = new Map<string, { slug: string; chapter: number; page: number; pageCount: number }>();
+    if (apiMode && user && apiHistory) {
+      return apiHistory.map((entry) => ({
+        slug: entry.slug,
+        title: entry.title,
+        coverUrl: entry.coverUrl,
+        chapter: entry.chapter,
+        page: entry.page,
+        pageCount: entry.pageCount,
+      }));
+    }
+    const merged = new Map<
+      string,
+      { slug: string; title: string; coverUrl: string; chapter: number; page: number; pageCount: number }
+    >();
     for (const item of CONTINUE_READING) {
-      merged.set(item.slug, item);
+      const series = seriesBySlug(item.slug);
+      merged.set(item.slug, {
+        ...item,
+        title: series?.title ?? item.slug,
+        coverUrl: series?.coverUrl ?? '',
+      });
     }
     for (const [slug, value] of Object.entries(progress)) {
-      merged.set(slug, { slug, ...value });
+      const series = seriesBySlug(slug);
+      merged.set(slug, {
+        slug,
+        title: series?.title ?? slug,
+        coverUrl: series?.coverUrl ?? '',
+        chapter: value.chapter,
+        page: value.page,
+        pageCount: value.pageCount,
+      });
     }
     return [...merged.values()];
-  }, [progress]);
+  }, [apiMode, apiHistory, progress, user]);
 
-  const favoriteSeries = useMemo(
-    () => favorites.flatMap((slug) => {
+  const favoriteSeries = useMemo(() => {
+    if (apiMode && user && apiFavorites) {
+      return apiFavorites;
+    }
+    return favorites.flatMap((slug) => {
       const series = seriesBySlug(slug);
       return series ? [series] : [];
-    }),
-    [favorites],
-  );
+    });
+  }, [apiFavorites, apiMode, favorites, user]);
 
-  const followingSeries = useMemo(
-    () => following.flatMap((slug) => {
+  const followingSeries = useMemo(() => {
+    if (apiMode && user && apiFollowing) {
+      return apiFollowing;
+    }
+    return following.flatMap((slug) => {
       const series = seriesBySlug(slug);
       return series ? [series] : [];
-    }),
-    [following],
-  );
+    });
+  }, [apiFollowing, apiMode, following, user]);
 
   const downloadItems = useMemo(
     () => Object.values(downloads).sort((a, b) => b.downloadedAt - a.downloadedAt),
@@ -81,28 +157,24 @@ export default function LibraryScreen() {
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
       <SectionHeader icon="play-circle-outline" title="Lendo agora" />
       {continueItems.map((item) => {
-        const series = seriesBySlug(item.slug);
-        if (!series) {
-          return null;
-        }
-        const pct = Math.round((item.page / item.pageCount) * 100);
+        const pct = item.pageCount > 0 ? Math.round((item.page / item.pageCount) * 100) : 0;
         return (
           <Pressable
             key={item.slug}
             style={styles.row}
             onPress={() => router.push(`/read/${item.slug}/${item.chapter}`)}
             accessibilityRole="button"
-            accessibilityLabel={`Continuar ${series.title}`}
+            accessibilityLabel={`Continuar ${item.title}`}
           >
             <Image
-              source={{ uri: series.coverUrl }}
+              source={{ uri: item.coverUrl }}
               style={styles.rowCover}
               cachePolicy="memory-disk"
               contentFit="cover"
             />
             <View style={styles.rowInfo}>
               <Text style={styles.rowTitle} numberOfLines={1}>
-                {series.title}
+                {item.title}
               </Text>
               <Text style={styles.rowMeta}>
                 Cap. {item.chapter} • pág. {item.page}/{item.pageCount}
@@ -123,26 +195,24 @@ export default function LibraryScreen() {
       ) : (
         groupedDownloads.map((group) => {
           const series = seriesBySlug(group.slug);
-          if (!series) {
-            return null;
-          }
+          const title = series?.title ?? group.slug;
           return (
             <Pressable
               key={group.slug}
               style={styles.row}
               onPress={() => router.push(`/downloads/${group.slug}`)}
               accessibilityRole="button"
-              accessibilityLabel={`${series.title}, ${group.count} capítulos baixados`}
+              accessibilityLabel={`${title}, ${group.count} capítulos baixados`}
             >
               <Image
-                source={{ uri: series.coverUrl }}
+                source={{ uri: series?.coverUrl ?? '' }}
                 style={styles.rowCover}
                 cachePolicy="memory-disk"
                 contentFit="cover"
               />
               <View style={styles.rowInfo}>
                 <Text style={styles.rowTitle} numberOfLines={1}>
-                  {series.title}
+                  {title}
                 </Text>
                 <Text style={styles.rowMeta}>
                   {group.count} {group.count === 1 ? 'capítulo' : 'capítulos'} •{' '}

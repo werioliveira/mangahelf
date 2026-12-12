@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -19,25 +19,102 @@ import { UpdateCard } from '@/components/UpdateCard';
 import { SectionHeader } from '@/components/SectionHeader';
 import { Ionicons } from '@expo/vector-icons';
 import { useLibraryStore } from '@/lib/store';
-import { IS_MOCK } from '@/lib/config';
+import { useApiMode } from '@/lib/useApiMode';
+import {
+  fetchNotifications,
+  fetchRecentUpdates,
+  fetchReadingHistory,
+  mapReadingHistoryItem,
+  type ApiHistoryEntry,
+  type SeriesUpdateData,
+} from '@/lib/api/services';
 import { colors, radius, spacing } from '@/lib/theme';
 
 export default function HomeScreen() {
   const { width } = useWindowDimensions();
   const cardWidth = Math.floor((width - spacing.lg * 2 - spacing.md) / 2);
+  const apiMode = useApiMode();
+  const user = useLibraryStore((state) => state.user);
 
-  const updates = useMemo(() => recentUpdates(12), []);
+  const mockUpdates = useMemo(() => recentUpdates(12), []);
+  const [apiUpdates, setApiUpdates] = useState<SeriesUpdateData[] | null>(null);
+  const [apiHistory, setApiHistory] = useState<ApiHistoryEntry[] | null>(null);
+  const [apiUnread, setApiUnread] = useState(0);
+  const loading = apiMode && apiUpdates === null && apiHistory === null;
+
+  useEffect(() => {
+    if (!apiMode) {
+      return;
+    }
+    let cancelled = false;
+    Promise.allSettled([
+      fetchRecentUpdates(12),
+      fetchReadingHistory(undefined, 10),
+      user ? fetchNotifications() : Promise.resolve([]),
+    ]).then(([updatesRes, historyRes, notifsRes]) => {
+      if (cancelled) {
+        return;
+      }
+      if (updatesRes.status === 'fulfilled') {
+        setApiUpdates(updatesRes.value);
+      }
+      if (historyRes.status === 'fulfilled') {
+        setApiHistory(historyRes.value.map(mapReadingHistoryItem));
+      }
+      if (notifsRes.status === 'fulfilled') {
+        setApiUnread(notifsRes.value.length);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [apiMode, user]);
+
+  const updates = apiMode && apiUpdates ? apiUpdates : mockUpdates;
 
   const following = useLibraryStore((state) => state.following);
   const progress = useLibraryStore((state) => state.progress);
   const readNotificationIds = useLibraryStore((state) => state.readNotificationIds);
 
   const unreadNotifications = useMemo(() => {
+    if (apiMode) {
+      return apiUnread;
+    }
     const slugs = [...new Set([...following, ...Object.keys(progress)])];
     return mockNotificationsFor(slugs).filter(
       (item) => !readNotificationIds.includes(item.id),
     ).length;
-  }, [following, progress, readNotificationIds]);
+  }, [apiMode, apiUnread, following, progress, readNotificationIds]);
+
+  const continueCards = useMemo(() => {
+    if (apiMode && apiHistory) {
+      return apiHistory.map((item) => ({
+        slug: item.slug,
+        title: item.title,
+        coverUrl: item.coverUrl,
+        chapter: item.chapter,
+        page: item.page,
+        pageCount: item.pageCount,
+        pct: Math.round((item.progress || (item.pageCount ? item.page / item.pageCount : 0)) * 100),
+      }));
+    }
+    return CONTINUE_READING.flatMap((item) => {
+      const series = seriesBySlug(item.slug);
+      return series
+        ? [
+            {
+              slug: item.slug,
+              title: series.title,
+              coverUrl: series.coverUrl,
+              chapter: item.chapter,
+              page: item.page,
+              pageCount: item.pageCount,
+              pct: Math.round((item.page / item.pageCount) * 100),
+            },
+          ]
+        : [];
+    });
+  }, [apiMode, apiHistory]);
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
@@ -45,7 +122,7 @@ export default function HomeScreen() {
         <View style={styles.headerTexts}>
           <Text style={styles.heading}>MangaShelf</Text>
           <Text style={styles.subheading}>
-            {IS_MOCK ? 'Dados de demonstração — API ainda não conectada' : 'Sua biblioteca'}
+            {apiMode ? 'Sua biblioteca' : 'Dados de demonstração — API ainda não conectada'}
           </Text>
         </View>
         <Pressable
@@ -64,14 +141,13 @@ export default function HomeScreen() {
       </View>
 
       <SectionHeader icon="play-circle-outline" title="Continuar lendo" />
-      <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-        {CONTINUE_READING.map((item) => {
-          const series = seriesBySlug(item.slug);
-          if (!series) {
-            return null;
-          }
-          const pct = Math.round((item.page / item.pageCount) * 100);
-          return (
+      {continueCards.length === 0 ? (
+        <Text style={styles.emptyContinue}>
+          {loading ? 'Carregando…' : 'Nada por aqui ainda. Comece a ler uma série.'}
+        </Text>
+      ) : (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+          {continueCards.map((item) => (
             <Pressable
               key={item.slug}
               style={styles.continueCard}
@@ -79,35 +155,38 @@ export default function HomeScreen() {
                 router.push(`/read/${item.slug}/${item.chapter}?page=${item.page}`)
               }
               accessibilityRole="button"
-              accessibilityLabel={`Continuar ${series.title}, capítulo ${item.chapter}`}
+              accessibilityLabel={`Continuar ${item.title}, capítulo ${item.chapter}`}
             >
               <Image
-                source={{ uri: series.coverUrl }}
+                source={{ uri: item.coverUrl }}
                 style={styles.continueCover}
                 cachePolicy="memory-disk"
                 contentFit="cover"
               />
               <View style={styles.continueInfo}>
                 <Text style={styles.continueTitle} numberOfLines={1}>
-                  {series.title}
+                  {item.title}
                 </Text>
                 <Text style={styles.continueMeta}>
                   Cap. {item.chapter} • pág. {item.page}/{item.pageCount}
                 </Text>
                 <View style={styles.progressTrack}>
-                  <View style={[styles.progressFill, { width: `${pct}%` }]} />
+                  <View style={[styles.progressFill, { width: `${item.pct}%` }]} />
                 </View>
               </View>
             </Pressable>
-          );
-        })}
-      </ScrollView>
+          ))}
+        </ScrollView>
+      )}
 
       <SectionHeader
         icon="time-outline"
         title="Atualizações recentes"
         subtitle="Últimos capítulos lançados"
       />
+      {loading && updates.length === 0 ? (
+        <Text style={styles.emptyContinue}>Carregando atualizações…</Text>
+      ) : null}
       <View style={styles.grid}>
         {updates.map(({ series, chapters }) => (
           <UpdateCard
@@ -216,6 +295,11 @@ const styles = StyleSheet.create({
   progressFill: {
     height: '100%',
     backgroundColor: colors.primary,
+  },
+  emptyContinue: {
+    color: colors.textMuted,
+    fontSize: 13,
+    marginBottom: spacing.md,
   },
   grid: {
     flexDirection: 'row',

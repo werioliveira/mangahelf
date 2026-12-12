@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -8,8 +8,16 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
-import { MOCK_SERIES, rankingSeries, type SeriesStatus, type SeriesType } from '@/lib/mock';
+import {
+  MOCK_SERIES,
+  rankingSeries,
+  type MockSeries,
+  type SeriesStatus,
+  type SeriesType,
+} from '@/lib/mock';
 import { SeriesCard } from '@/components/SeriesCard';
+import { useApiMode } from '@/lib/useApiMode';
+import { fetchRanking, searchSeries } from '@/lib/api/services';
 import { colors, radius, spacing } from '@/lib/theme';
 
 function fold(value: string): string {
@@ -79,10 +87,13 @@ function ChipRow({
 export default function SearchScreen() {
   const { width } = useWindowDimensions();
   const cardWidth = Math.floor((width - spacing.lg * 2 - spacing.md * 2) / 3);
+  const apiMode = useApiMode();
   const [query, setQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | SeriesType>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | SeriesStatus>('all');
   const [genreFilter, setGenreFilter] = useState<string | null>(null);
+  const [apiResults, setApiResults] = useState<MockSeries[]>([]);
+  const [apiLoading, setApiLoading] = useState(false);
 
   const genreOptions = useMemo<ChipOption[]>(() => {
     const genres = [...new Set(MOCK_SERIES.flatMap((series) => series.genres))].sort();
@@ -123,6 +134,51 @@ export default function SearchScreen() {
     setGenreFilter(null);
   };
 
+  // Modo API: busca remota com debounce. Sem termo/filtros, mostra o ranking
+  // semanal (a API exige q ou algum filtro). Gênero não tem endpoint de lista,
+  // então o filtro de gênero só existe no mock.
+  useEffect(() => {
+    if (!apiMode) {
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      setApiLoading(true);
+      const term = query.trim();
+      const type =
+        typeFilter !== 'all' && typeFilter !== 'other' ? typeFilter : undefined;
+      const status = statusFilter !== 'all' ? statusFilter : undefined;
+      const run =
+        !term && !type && !status
+          ? fetchRanking('weekly', 6)
+          : searchSeries({ q: term || undefined, type, status, limit: 30 }).then(
+              (r) => r.results,
+            );
+      run
+        .then((list) => {
+          if (!cancelled) {
+            setApiResults(list);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setApiResults([]);
+          }
+        })
+        .finally(() => {
+          if (!cancelled) {
+            setApiLoading(false);
+          }
+        });
+    }, 350);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [apiMode, query, typeFilter, statusFilter]);
+
+  const displayed = apiMode ? apiResults : results;
+
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
       <TextInput
@@ -139,7 +195,9 @@ export default function SearchScreen() {
 
       <ChipRow
         label="Tipo"
-        options={TYPE_OPTIONS}
+        options={
+          apiMode ? TYPE_OPTIONS.filter((option) => option.value !== 'other') : TYPE_OPTIONS
+        }
         value={typeFilter}
         onSelect={(value) => setTypeFilter(value as 'all' | SeriesType)}
       />
@@ -149,12 +207,14 @@ export default function SearchScreen() {
         value={statusFilter}
         onSelect={(value) => setStatusFilter(value as 'all' | SeriesStatus)}
       />
-      <ChipRow
-        label="Gênero"
-        options={genreOptions}
-        value={genreFilter ?? ''}
-        onSelect={(value) => setGenreFilter(value === '' ? null : value)}
-      />
+      {!apiMode ? (
+        <ChipRow
+          label="Gênero"
+          options={genreOptions}
+          value={genreFilter ?? ''}
+          onSelect={(value) => setGenreFilter(value === '' ? null : value)}
+        />
+      ) : null}
 
       {hasFacets ? (
         <Pressable
@@ -168,9 +228,13 @@ export default function SearchScreen() {
       ) : null}
 
       <Text style={styles.sectionTitle}>
-        {searching || hasFacets ? `${results.length} resultado(s)` : 'Em alta agora'}
+        {apiLoading
+          ? 'Buscando…'
+          : searching || hasFacets
+            ? `${displayed.length} resultado(s)`
+            : 'Em alta agora'}
       </Text>
-      {results.length === 0 ? (
+      {displayed.length === 0 ? (
         <Text style={styles.empty}>
           {searching
             ? `Nada encontrado para “${query.trim()}”.`
@@ -178,7 +242,7 @@ export default function SearchScreen() {
         </Text>
       ) : (
         <View style={styles.grid}>
-          {results.map((series) => (
+          {displayed.map((series) => (
             <SeriesCard
               key={series.id}
               series={series}

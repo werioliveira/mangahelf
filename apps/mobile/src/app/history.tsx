@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
@@ -6,30 +6,87 @@ import { Ionicons } from '@expo/vector-icons';
 import { CONTINUE_READING, seriesBySlug } from '@/lib/mock';
 import { timeAgo } from '@/lib/format';
 import { useLibraryStore } from '@/lib/store';
+import { useApiMode } from '@/lib/useApiMode';
+import {
+  clearReadingHistory as apiClearHistory,
+  deleteReadingHistorySeries,
+  fetchReadingHistory,
+  mapReadingHistoryItem,
+  type ApiHistoryEntry,
+} from '@/lib/api/services';
 import { colors, radius, spacing } from '@/lib/theme';
 
 interface HistoryItem {
   slug: string;
+  title: string;
+  coverUrl: string;
   chapter: number;
   page: number;
   pageCount: number;
   updatedAt?: number;
   fromStore: boolean;
+  seriesId?: string;
 }
 
 export default function HistoryScreen() {
+  const apiMode = useApiMode();
+  const user = useLibraryStore((state) => state.user);
   const progress = useLibraryStore((state) => state.progress);
   const removeProgress = useLibraryStore((state) => state.removeProgress);
   const clearHistory = useLibraryStore((state) => state.clearHistory);
+  const [apiHistory, setApiHistory] = useState<ApiHistoryEntry[] | null>(null);
+
+  useEffect(() => {
+    if (!apiMode || !user) {
+      return;
+    }
+    let cancelled = false;
+    fetchReadingHistory(undefined, 50)
+      .then((list) => {
+        if (!cancelled) {
+          setApiHistory(list.map(mapReadingHistoryItem));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setApiHistory([]);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [apiMode, user]);
 
   const items = useMemo<HistoryItem[]>(() => {
+    if (apiMode && user && apiHistory) {
+      return apiHistory.map((entry) => ({
+        slug: entry.slug,
+        title: entry.title,
+        coverUrl: entry.coverUrl,
+        chapter: entry.chapter,
+        page: entry.page,
+        pageCount: entry.pageCount,
+        updatedAt: entry.updatedAt ? Date.parse(entry.updatedAt) : undefined,
+        fromStore: true,
+        seriesId: entry.seriesId,
+      }));
+    }
     const merged = new Map<string, HistoryItem>();
     for (const item of CONTINUE_READING) {
-      merged.set(item.slug, { ...item, fromStore: false });
+      const series = seriesBySlug(item.slug);
+      merged.set(item.slug, {
+        ...item,
+        title: series?.title ?? item.slug,
+        coverUrl: series?.coverUrl ?? '',
+        fromStore: false,
+      });
     }
     for (const [slug, value] of Object.entries(progress)) {
+      const series = seriesBySlug(slug);
       merged.set(slug, {
         slug,
+        title: series?.title ?? slug,
+        coverUrl: series?.coverUrl ?? '',
         chapter: value.chapter,
         page: value.page,
         pageCount: value.pageCount,
@@ -40,9 +97,29 @@ export default function HistoryScreen() {
     return [...merged.values()].sort(
       (a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0),
     );
-  }, [progress]);
+  }, [apiMode, apiHistory, progress, user]);
 
-  const hasStoreItems = Object.keys(progress).length > 0;
+  const hasDeletable = items.some((item) => item.fromStore);
+
+  function handleRemove(item: HistoryItem) {
+    removeProgress(item.slug);
+    if (apiMode && user) {
+      setApiHistory((current) =>
+        current ? current.filter((entry) => entry.slug !== item.slug) : current,
+      );
+      if (item.seriesId) {
+        void deleteReadingHistorySeries(item.seriesId).catch(() => {});
+      }
+    }
+  }
+
+  function handleClearAll() {
+    clearHistory();
+    if (apiMode && user) {
+      setApiHistory([]);
+      void apiClearHistory().catch(() => {});
+    }
+  }
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
@@ -56,21 +133,17 @@ export default function HistoryScreen() {
         </View>
       ) : (
         <>
-          {hasStoreItems ? (
+          {hasDeletable ? (
             <View style={styles.headerRow}>
               <Text style={styles.headerText}>{items.length} item(ns)</Text>
-              <Pressable onPress={clearHistory} accessibilityRole="button">
+              <Pressable onPress={handleClearAll} accessibilityRole="button">
                 <Text style={styles.clearText}>Limpar tudo</Text>
               </Pressable>
             </View>
           ) : null}
 
           {items.map((item) => {
-            const series = seriesBySlug(item.slug);
-            if (!series) {
-              return null;
-            }
-            const pct = Math.round((item.page / item.pageCount) * 100);
+            const pct = item.pageCount > 0 ? Math.round((item.page / item.pageCount) * 100) : 0;
             return (
               <Pressable
                 key={item.slug}
@@ -79,17 +152,17 @@ export default function HistoryScreen() {
                   router.push(`/read/${item.slug}/${item.chapter}?page=${item.page}`)
                 }
                 accessibilityRole="button"
-                accessibilityLabel={`Continuar ${series.title}, capítulo ${item.chapter}`}
+                accessibilityLabel={`Continuar ${item.title}, capítulo ${item.chapter}`}
               >
                 <Image
-                  source={{ uri: series.coverUrl }}
+                  source={{ uri: item.coverUrl }}
                   style={styles.cover}
                   cachePolicy="memory-disk"
                   contentFit="cover"
                 />
                 <View style={styles.info}>
                   <Text style={styles.title} numberOfLines={1}>
-                    {series.title}
+                    {item.title}
                   </Text>
                   <Text style={styles.meta}>
                     Cap. {item.chapter} • pág. {item.page}/{item.pageCount}
@@ -103,10 +176,10 @@ export default function HistoryScreen() {
                 </View>
                 {item.fromStore ? (
                   <Pressable
-                    onPress={() => removeProgress(item.slug)}
+                    onPress={() => handleRemove(item)}
                     hitSlop={8}
                     accessibilityRole="button"
-                    accessibilityLabel={`Remover ${series.title} do histórico`}
+                    accessibilityLabel={`Remover ${item.title} do histórico`}
                   >
                     <Ionicons name="trash-outline" size={20} color={colors.danger} />
                   </Pressable>

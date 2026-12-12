@@ -13,13 +13,14 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLibraryStore } from '@/lib/store';
 import { setApiServerUrl } from '@/lib/api/client';
 import { checkServer } from '@/lib/api/services';
-import { IS_MOCK } from '@/lib/config';
+import { useApiMode } from '@/lib/useApiMode';
 import { colors, radius, spacing } from '@/lib/theme';
 
 export default function ServerScreen() {
   const insets = useSafeAreaInsets();
   const savedUrl = useLibraryStore((state) => state.serverUrl);
   const setServerUrl = useLibraryStore((state) => state.setServerUrl);
+  const apiMode = useApiMode();
 
   const [url, setUrl] = useState(savedUrl ?? '');
   const [error, setError] = useState<string | null>(null);
@@ -76,7 +77,7 @@ export default function ServerScreen() {
     setTestResult(
       ok
         ? 'Servidor respondeu em /public/settings.'
-        : 'Servidor não respondeu (esperado enquanto a API estiver desligada).',
+        : 'Servidor não respondeu em /public/settings. Confira o endereço e a rede.',
     );
   }
 
@@ -144,9 +145,9 @@ export default function ServerScreen() {
         </Text>
       </Pressable>
 
-      {IS_MOCK ? (
+      {!apiMode ? (
         <Text style={styles.footnote}>
-          Modo mock: salvar o endereço não conecta em nenhum backend por enquanto.
+          Sem servidor configurado o app roda em modo demonstração (mock).
         </Text>
       ) : null}
     </ScrollView>

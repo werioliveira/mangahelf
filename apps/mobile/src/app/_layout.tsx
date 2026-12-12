@@ -1,9 +1,18 @@
+import { useEffect } from 'react';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { colors } from '@/lib/theme';
+import { onUnauthorized } from '@/lib/api/client';
+import { useLibraryStore } from '@/lib/store';
 
 export default function RootLayout() {
+  useEffect(() => {
+    onUnauthorized(() => {
+      useLibraryStore.getState().logout();
+    });
+  }, []);
+
   return (
     <SafeAreaProvider>
       <StatusBar style="light" />

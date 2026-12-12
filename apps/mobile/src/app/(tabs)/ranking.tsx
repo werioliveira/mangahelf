@@ -1,13 +1,36 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
-import { rankingSeries } from '@/lib/mock';
+import { rankingSeries, type MockSeries } from '@/lib/mock';
 import { SectionHeader } from '@/components/SectionHeader';
+import { useApiMode } from '@/lib/useApiMode';
+import { fetchRanking } from '@/lib/api/services';
 import { colors, radius, spacing } from '@/lib/theme';
 
 export default function RankingScreen() {
-  const ranking = useMemo(() => rankingSeries(10), []);
+  const apiMode = useApiMode();
+  const mockRanking = useMemo(() => rankingSeries(10), []);
+  const [apiRanking, setApiRanking] = useState<MockSeries[] | null>(null);
+
+  useEffect(() => {
+    if (!apiMode) {
+      return;
+    }
+    let cancelled = false;
+    fetchRanking('weekly', 10)
+      .then((list) => {
+        if (!cancelled) {
+          setApiRanking(list);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [apiMode]);
+
+  const ranking = apiMode && apiRanking ? apiRanking : mockRanking;
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>

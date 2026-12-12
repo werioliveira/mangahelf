@@ -3,17 +3,22 @@ import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useLibraryStore } from '@/lib/store';
 import { clearToken } from '@/lib/auth';
-import { IS_MOCK } from '@/lib/config';
+import { useApiMode } from '@/lib/useApiMode';
+import { logout as apiLogout } from '@/lib/api/services';
 import { colors, radius, spacing } from '@/lib/theme';
 
 export default function ProfileScreen() {
   const user = useLibraryStore((state) => state.user);
   const logout = useLibraryStore((state) => state.logout);
   const serverUrl = useLibraryStore((state) => state.serverUrl);
+  const apiMode = useApiMode();
 
   const initials = user ? user.email.slice(0, 2).toUpperCase() : '?';
 
   function handleLogout() {
+    if (apiMode) {
+      void apiLogout().catch(() => {});
+    }
     logout();
     void clearToken();
   }
@@ -71,7 +76,7 @@ export default function ProfileScreen() {
             {user ? user.email : 'Visitante'}
           </Text>
           <Text style={styles.userMeta}>
-            {user ? 'Sessão mock ativa' : 'Entre para continuar'}
+            {user ? (apiMode ? 'Conectado à sua instância' : 'Sessão mock ativa') : 'Entre para continuar'}
           </Text>
         </View>
         {user ? (
@@ -128,9 +133,9 @@ export default function ProfileScreen() {
         ))}
       </View>
 
-      {IS_MOCK ? (
+      {!apiMode ? (
         <Text style={styles.footerNote}>
-          Modo mock: login e servidor são locais; a API real entra na próxima fase.
+          Modo mock: configure o endereço do servidor para usar a API real da sua instância.
         </Text>
       ) : null}
     </ScrollView>

@@ -1,12 +1,14 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
-import { seriesBySlug } from '@/lib/mock';
+import { seriesBySlug, type MockSeries } from '@/lib/mock';
 import { chapterKey, useLibraryStore } from '@/lib/store';
 import { deleteDownloadedChapter, formatBytes } from '@/lib/downloads';
 import { timeAgo } from '@/lib/format';
+import { useApiMode } from '@/lib/useApiMode';
+import { fetchSeriesBySlug } from '@/lib/api/services';
 import { colors, radius, spacing } from '@/lib/theme';
 
 function firstParam(value: string | string[] | undefined): string {
@@ -22,8 +24,36 @@ export default function DownloadedChaptersScreen() {
 
   const downloads = useLibraryStore((state) => state.downloads);
   const removeDownload = useLibraryStore((state) => state.removeDownload);
+  const apiMode = useApiMode();
 
-  const series = seriesBySlug(slug);
+  const mockSeries = seriesBySlug(slug);
+  const [apiSeries, setApiSeries] = useState<MockSeries | null>(null);
+  const [apiSettled, setApiSettled] = useState(false);
+  const apiDone = !apiMode || Boolean(mockSeries) || apiSeries !== null || apiSettled;
+
+  useEffect(() => {
+    if (!apiMode || mockSeries) {
+      return;
+    }
+    let cancelled = false;
+    fetchSeriesBySlug(slug)
+      .then((loaded) => {
+        if (!cancelled) {
+          setApiSeries(loaded);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) {
+          setApiSettled(true);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [apiMode, mockSeries, slug]);
+
+  const series = mockSeries ?? apiSeries;
 
   const items = useMemo(
     () =>
@@ -41,7 +71,9 @@ export default function DownloadedChaptersScreen() {
   if (!series) {
     return (
       <View style={styles.notFound}>
-        <Text style={styles.notFoundText}>Série não encontrada (mock).</Text>
+        <Text style={styles.notFoundText}>
+          {apiMode && !apiDone ? 'Carregando…' : 'Série não encontrada.'}
+        </Text>
       </View>
     );
   }

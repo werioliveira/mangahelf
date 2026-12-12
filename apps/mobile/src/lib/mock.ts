@@ -15,6 +15,7 @@ export interface MockSeries {
   genres: string[];
   synopsis: string;
   coverUrl: string;
+  coverStorageKey?: string;
   access: Access;
   rating: number;
   chapterCount: number;

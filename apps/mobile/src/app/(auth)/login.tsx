@@ -13,7 +13,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLibraryStore } from '@/lib/store';
 import { setToken } from '@/lib/auth';
-import { IS_MOCK } from '@/lib/config';
+import { useApiMode } from '@/lib/useApiMode';
+import { mobileLogin } from '@/lib/api/services';
 import { colors, radius, spacing } from '@/lib/theme';
 
 function LabeledInput({
@@ -38,10 +39,13 @@ function LabeledInput({
 export default function LoginScreen() {
   const insets = useSafeAreaInsets();
   const login = useLibraryStore((state) => state.login);
+  const apiMode = useApiMode();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [errors, setErrors] = useState<{ email?: string; password?: string }>({});
+  const [formError, setFormError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   function validate(): boolean {
     const next: { email?: string; password?: string } = {};
@@ -55,12 +59,27 @@ export default function LoginScreen() {
     return Object.keys(next).length === 0;
   }
 
-  function handleSubmit() {
+  async function handleSubmit() {
     if (!validate()) {
       return;
     }
-    login(email.trim().toLowerCase());
-    void setToken('mock-token');
+    const cleanEmail = email.trim().toLowerCase();
+    setFormError(null);
+    if (apiMode) {
+      setSubmitting(true);
+      try {
+        const res = await mobileLogin(cleanEmail, password);
+        login(res.email ?? cleanEmail);
+      } catch {
+        setFormError('Não foi possível entrar. Verifique o e-mail e a senha.');
+        setSubmitting(false);
+        return;
+      }
+      setSubmitting(false);
+    } else {
+      login(cleanEmail);
+      void setToken('mock-token');
+    }
     if (router.canGoBack()) {
       router.back();
     } else {
@@ -117,12 +136,15 @@ export default function LoginScreen() {
         accessibilityLabel="Senha"
       />
 
+      {formError ? <Text style={styles.formError}>{formError}</Text> : null}
+
       <Pressable
-        style={styles.primaryButton}
-        onPress={handleSubmit}
+        style={[styles.primaryButton, submitting ? styles.primaryButtonDisabled : null]}
+        onPress={() => void handleSubmit()}
+        disabled={submitting}
         accessibilityRole="button"
       >
-        <Text style={styles.primaryButtonText}>Entrar</Text>
+        <Text style={styles.primaryButtonText}>{submitting ? 'Entrando…' : 'Entrar'}</Text>
       </Pressable>
 
       <View style={styles.linkRow}>
@@ -136,7 +158,7 @@ export default function LoginScreen() {
         <Text style={styles.linkTextMuted}>Primeiro acesso? Comece pelo servidor</Text>
       </Pressable>
 
-      {IS_MOCK ? (
+      {!apiMode ? (
         <Text style={styles.footnote}>
           Modo mock: qualquer e-mail e senha válida (12+ caracteres) “entram” localmente.
         </Text>
@@ -210,6 +232,14 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.md,
     alignItems: 'center',
     marginTop: spacing.sm,
+  },
+  primaryButtonDisabled: {
+    opacity: 0.6,
+  },
+  formError: {
+    color: colors.danger,
+    fontSize: 13,
+    marginBottom: spacing.md,
   },
   primaryButtonText: {
     color: '#ffffff',

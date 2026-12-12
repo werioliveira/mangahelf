@@ -1,30 +1,73 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { mockNotificationsFor } from '@/lib/mock';
+import { mockNotificationsFor, type MockNotification } from '@/lib/mock';
 import { timeAgo } from '@/lib/format';
 import { useLibraryStore } from '@/lib/store';
+import { useApiMode } from '@/lib/useApiMode';
+import {
+  fetchNotifications,
+  markAllNotificationsRead as apiMarkAllRead,
+  markNotificationRead as apiMarkRead,
+} from '@/lib/api/services';
 import { colors, radius, spacing } from '@/lib/theme';
 
 export default function NotificationsScreen() {
+  const apiMode = useApiMode();
+  const user = useLibraryStore((state) => state.user);
   const following = useLibraryStore((state) => state.following);
   const progress = useLibraryStore((state) => state.progress);
   const readIds = useLibraryStore((state) => state.readNotificationIds);
   const markNotificationRead = useLibraryStore((state) => state.markNotificationRead);
   const markAllNotificationsRead = useLibraryStore((state) => state.markAllNotificationsRead);
 
-  const items = useMemo(() => {
+  const mockItems = useMemo(() => {
     const slugs = [...new Set([...following, ...Object.keys(progress)])];
     return mockNotificationsFor(slugs);
   }, [following, progress]);
+
+  const [apiItems, setApiItems] = useState<MockNotification[] | null>(null);
+
+  useEffect(() => {
+    if (!apiMode || !user) {
+      return;
+    }
+    let cancelled = false;
+    fetchNotifications()
+      .then((list) => {
+        if (!cancelled) {
+          setApiItems(list);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setApiItems([]);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [apiMode, user]);
+
+  const items = apiMode ? (apiItems ?? []) : mockItems;
 
   const unread = items.filter((item) => !readIds.includes(item.id));
 
   function openNotification(id: string, slug: string, chapterNumber: number) {
     markNotificationRead(id);
+    if (apiMode && user) {
+      void apiMarkRead(id, true).catch(() => {});
+    }
     router.push(`/read/${slug}/${chapterNumber}`);
+  }
+
+  function handleMarkAll() {
+    markAllNotificationsRead(items.map((item) => item.id));
+    if (apiMode && user) {
+      void apiMarkAllRead().catch(() => {});
+    }
   }
 
   return (
@@ -34,7 +77,9 @@ export default function NotificationsScreen() {
           <Ionicons name="notifications-outline" size={44} color={colors.textMuted} />
           <Text style={styles.emptyTitle}>Nenhuma notificação</Text>
           <Text style={styles.emptyText}>
-            Siga séries na página de detalhes para receber avisos de novos capítulos aqui.
+            {apiMode && !user
+              ? 'Entre com a sua conta para ver as notificações da sua instância.'
+              : 'Siga séries na página de detalhes para receber avisos de novos capítulos aqui.'}
           </Text>
         </View>
       ) : (
@@ -45,7 +90,7 @@ export default function NotificationsScreen() {
             </Text>
             {unread.length > 0 ? (
               <Pressable
-                onPress={() => markAllNotificationsRead(items.map((item) => item.id))}
+                onPress={handleMarkAll}
                 accessibilityRole="button"
               >
                 <Text style={styles.markAllText}>Marcar todas como lidas</Text>

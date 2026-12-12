@@ -35,10 +35,10 @@ export function hasLocalChapter(slug: string, chapter: number, pageCount: number
 
 const CONCURRENCY = 3;
 
-export async function downloadChapter(
+async function downloadPages(
   slug: string,
   chapter: number,
-  pageCount: number,
+  pages: { number: number; url: string }[],
   onProgress?: (done: number, total: number) => void,
 ): Promise<DownloadedChapterMeta> {
   const directory = chapterDirectory(slug, chapter);
@@ -46,7 +46,6 @@ export async function downloadChapter(
     directory.create({ intermediates: true });
   }
 
-  const pages = pagesOf(slug, chapter, pageCount);
   const queue = [...pages];
   let done = 0;
   let totalBytes = 0;
@@ -70,10 +69,30 @@ export async function downloadChapter(
   return {
     slug,
     chapter,
-    pageCount,
+    pageCount: pages.length,
     totalBytes,
     downloadedAt: Date.now(),
   };
+}
+
+export async function downloadChapter(
+  slug: string,
+  chapter: number,
+  pageCount: number,
+  onProgress?: (done: number, total: number) => void,
+): Promise<DownloadedChapterMeta> {
+  return downloadPages(slug, chapter, pagesOf(slug, chapter, pageCount), onProgress);
+}
+
+// Baixa um capítulo a partir das URLs reais das páginas (API).
+export async function downloadChapterFromUrls(
+  slug: string,
+  chapter: number,
+  urls: string[],
+  onProgress?: (done: number, total: number) => void,
+): Promise<DownloadedChapterMeta> {
+  const pages = urls.map((url, index) => ({ number: index + 1, url }));
+  return downloadPages(slug, chapter, pages, onProgress);
 }
 
 export function deleteDownloadedChapter(slug: string, chapter: number): void {

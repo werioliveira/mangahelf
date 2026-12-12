@@ -17,9 +17,17 @@ import {
   chapterOf,
   pagesOf,
   seriesBySlug,
+  type MockPage,
 } from '@/lib/mock';
 import { chapterKey, useLibraryStore } from '@/lib/store';
 import { localPageUri } from '@/lib/downloads';
+import { useApiMode } from '@/lib/useApiMode';
+import {
+  fetchChapterPages,
+  fetchChapters,
+  fetchSeriesBySlug,
+  putReadingProgress,
+} from '@/lib/api/services';
 import { colors, spacing } from '@/lib/theme';
 
 function firstParam(value: string | string[] | undefined): string {
@@ -46,17 +54,83 @@ export default function ReaderScreen() {
   const readerMode = useLibraryStore((state) => state.readerMode);
   const setReaderMode = useLibraryStore((state) => state.setReaderMode);
   const downloads = useLibraryStore((state) => state.downloads);
+  const user = useLibraryStore((state) => state.user);
+  const apiMode = useApiMode();
 
-  const series = seriesBySlug(slug);
-  const chapter = series ? chapterOf(series, chapterNumber) : undefined;
+  const mockSeries = seriesBySlug(slug);
+  const mockChapter = mockSeries ? chapterOf(mockSeries, chapterNumber) : undefined;
 
   const downloadMeta = downloads[chapterKey(slug, chapterNumber)];
 
-  const pages = useMemo(() => {
-    if (!chapter) {
+  const [apiState, setApiState] = useState<{
+    title: string;
+    seriesId: string;
+    chapterId: string;
+    pages: MockPage[];
+  } | null>(null);
+  const [apiSettled, setApiSettled] = useState(false);
+  const apiDone = !apiMode || Boolean(downloadMeta) || apiState !== null || apiSettled;
+
+  useEffect(() => {
+    if (!apiMode || downloadMeta) {
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const loadedSeries = await fetchSeriesBySlug(slug);
+        const loadedChapters = await fetchChapters(loadedSeries.id, loadedSeries.slug);
+        const loadedChapter = loadedChapters.find((c) => c.number === chapterNumber);
+        if (!loadedChapter || cancelled) {
+          return;
+        }
+        const loadedPages = await fetchChapterPages(loadedChapter.id, {
+          w: 1080,
+          format: 'webp',
+        });
+        if (!cancelled) {
+          setApiState({
+            title: loadedSeries.title,
+            seriesId: loadedSeries.id,
+            chapterId: loadedChapter.id,
+            pages: loadedPages,
+          });
+        }
+      } catch {
+        // Sem rede/API: cai no estado não encontrado (ou offline se baixado).
+      } finally {
+        if (!cancelled) {
+          setApiSettled(true);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [apiMode, slug, chapterNumber, downloadMeta]);
+
+  const seriesTitle = apiState?.title ?? mockSeries?.title ?? slug;
+  const hasChapter = apiMode
+    ? Boolean(apiState || downloadMeta)
+    : Boolean(mockSeries && mockChapter);
+
+  const pages = useMemo<MockPage[]>(() => {
+    if (apiMode) {
+      if (downloadMeta) {
+        return Array.from({ length: downloadMeta.pageCount }, (_, i) => ({
+          number: i + 1,
+          url: localPageUri(slug, chapterNumber, i + 1),
+          width: PAGE_WIDTH,
+          height: PAGE_HEIGHT,
+        }));
+      }
+      const remote = apiState?.pages ?? [];
+      return remote;
+    }
+    if (!mockChapter) {
       return [];
     }
-    const remote = pagesOf(slug, chapterNumber, chapter.pageCount);
+    const remote = pagesOf(slug, chapterNumber, mockChapter.pageCount);
     if (!downloadMeta) {
       return remote;
     }
@@ -64,7 +138,7 @@ export default function ReaderScreen() {
       ...page,
       url: localPageUri(slug, chapterNumber, page.number),
     }));
-  }, [chapter, chapterNumber, downloadMeta, slug]);
+  }, [apiMode, apiState, mockChapter, chapterNumber, downloadMeta, slug]);
 
   const pageHeight = Math.round((screenWidth * PAGE_HEIGHT) / PAGE_WIDTH);
   const paged = readerMode === 'paged';
@@ -100,16 +174,33 @@ export default function ReaderScreen() {
           pageCount: pages.length,
           updatedAt: Date.now(),
         });
+      if (apiMode && user && apiState) {
+        void putReadingProgress({
+          seriesId: apiState.seriesId,
+          chapterId: apiState.chapterId,
+          page,
+          pageCount: pages.length,
+          clientTs: Date.now(),
+        }).catch(() => {});
+      }
       if (page >= pages.length) {
         markRead(slug, chapterNumber);
       }
     }
   };
 
-  if (!series || !chapter) {
+  if (apiMode && !apiDone && !downloadMeta) {
     return (
       <View style={[styles.notFound, { paddingTop: insets.top + spacing.lg }]}>
-        <Text style={styles.notFoundText}>Capítulo não encontrado (mock).</Text>
+        <Text style={styles.notFoundText}>Carregando capítulo…</Text>
+      </View>
+    );
+  }
+
+  if (!hasChapter) {
+    return (
+      <View style={[styles.notFound, { paddingTop: insets.top + spacing.lg }]}>
+        <Text style={styles.notFoundText}>Capítulo não encontrado.</Text>
         <Pressable
           style={styles.backButton}
           onPress={() => router.back()}
@@ -136,7 +227,7 @@ export default function ReaderScreen() {
           <Text style={styles.backLinkText}>Voltar</Text>
         </Pressable>
         <Text style={styles.topTitle} numberOfLines={1}>
-          {series.title} — Cap. {chapterNumber}
+          {seriesTitle} — Cap. {chapterNumber}
         </Text>
         <Pressable
           onPress={() => setReaderMode(paged ? 'vertical' : 'paged')}

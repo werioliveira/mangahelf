@@ -32,6 +32,8 @@ interface LibraryState {
   setServerUrl: (url: string) => void;
   toggleFavorite: (slug: string) => void;
   toggleFollow: (slug: string) => void;
+  setFavorites: (slugs: string[]) => void;
+  setFollowing: (slugs: string[]) => void;
   markRead: (slug: string, chapter: number) => void;
   setProgress: (slug: string, progress: ReadingProgress) => void;
   removeProgress: (slug: string) => void;
@@ -67,6 +69,8 @@ export const useLibraryStore = create<LibraryState>()(
       toggleFavorite: (slug) =>
         set((state) => ({ favorites: toggle(state.favorites, slug) })),
       toggleFollow: (slug) => set((state) => ({ following: toggle(state.following, slug) })),
+      setFavorites: (slugs) => set({ favorites: slugs }),
+      setFollowing: (slugs) => set({ following: slugs }),
       markRead: (slug, chapter) =>
         set((state) => ({
           readChapters: { ...state.readChapters, [chapterKey(slug, chapter)]: true },

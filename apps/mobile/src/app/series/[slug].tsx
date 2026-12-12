@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
   Pressable,
@@ -9,10 +9,25 @@ import {
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
-import { chaptersOf, seriesBySlug } from '@/lib/mock';
+import {
+  chaptersOf,
+  seriesBySlug,
+  type MockChapter,
+  type MockSeries,
+} from '@/lib/mock';
 import { timeAgo } from '@/lib/format';
 import { chapterKey, useLibraryStore } from '@/lib/store';
-import { downloadChapter } from '@/lib/downloads';
+import { downloadChapter, downloadChapterFromUrls } from '@/lib/downloads';
+import { useApiMode } from '@/lib/useApiMode';
+import {
+  addFavorite,
+  fetchChapterPages,
+  fetchChapters,
+  fetchSeriesBySlug,
+  followSeries,
+  removeFavorite,
+  unfollowSeries,
+} from '@/lib/api/services';
 import { ChapterRow } from '@/components/ChapterRow';
 import { colors, radius, spacing } from '@/lib/theme';
 
@@ -26,7 +41,9 @@ function firstParam(value: string | string[] | undefined): string {
 export default function SeriesDetailScreen() {
   const params = useLocalSearchParams<{ slug: string }>();
   const slug = firstParam(params.slug);
-  const series = seriesBySlug(slug);
+  const apiMode = useApiMode();
+  const user = useLibraryStore((state) => state.user);
+  const mockSeries = seriesBySlug(slug);
 
   const favorites = useLibraryStore((state) => state.favorites);
   const following = useLibraryStore((state) => state.following);
@@ -38,19 +55,64 @@ export default function SeriesDetailScreen() {
   const addDownload = useLibraryStore((state) => state.addDownload);
 
   const [downloadingChapters, setDownloadingChapters] = useState<Record<string, boolean>>({});
+  const [apiSeries, setApiSeries] = useState<MockSeries | null>(null);
+  const [apiChapters, setApiChapters] = useState<MockChapter[] | null>(null);
+  const [apiDone, setApiDone] = useState(false);
 
-  const chapters = useMemo(() => (series ? chaptersOf(series) : []), [series]);
+  useEffect(() => {
+    if (!apiMode) {
+      return;
+    }
+    let cancelled = false;
+    fetchSeriesBySlug(slug)
+      .then(async (loaded) => {
+        if (cancelled) {
+          return;
+        }
+        setApiSeries(loaded);
+        const loadedChapters = await fetchChapters(loaded.id, loaded.slug);
+        if (!cancelled) {
+          setApiChapters(loadedChapters);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) {
+          setApiDone(true);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [apiMode, slug]);
+
+  const series = apiMode ? apiSeries : mockSeries;
+  const chapters = useMemo(() => {
+    if (apiMode) {
+      return apiChapters ?? [];
+    }
+    return series ? chaptersOf(series) : [];
+  }, [apiMode, apiChapters, series]);
+
+  if (apiMode && !apiDone && !series) {
+    return (
+      <View style={styles.notFound}>
+        <Text style={styles.notFoundText}>Carregando série…</Text>
+      </View>
+    );
+  }
 
   if (!series) {
     return (
       <View style={styles.notFound}>
-        <Text style={styles.notFoundText}>Série não encontrada (mock).</Text>
+        <Text style={styles.notFoundText}>Série não encontrada.</Text>
       </View>
     );
   }
 
   const isFavorite = favorites.includes(series.slug);
   const currentSlug = series.slug;
+  const currentSeries = series;
   const isFollowing = following.includes(series.slug);
   const seriesProgress = progress[series.slug];
   const statusLabel = series.status === 'ongoing' ? 'Em andamento' : 'Concluída';
@@ -60,21 +122,64 @@ export default function SeriesDetailScreen() {
     router.push(`/read/${series.slug}/${chapterNumber}`);
   };
 
-  async function handleDownload(chapterNumber: number, pageCount: number) {
-    const key = chapterKey(currentSlug, chapterNumber);
+  async function handleDownload(chapter: MockChapter) {
+    const key = chapterKey(currentSlug, chapter.number);
     if (downloadingChapters[key] || downloads[key]) {
       return;
     }
     setDownloadingChapters((current) => ({ ...current, [key]: true }));
     try {
-      const meta = await downloadChapter(currentSlug, chapterNumber, pageCount);
-      addDownload(meta);
+      if (apiMode) {
+        const pages = await fetchChapterPages(chapter.id, { w: 1080, format: 'webp' });
+        const meta = await downloadChapterFromUrls(
+          currentSlug,
+          chapter.number,
+          pages.map((page) => page.url),
+        );
+        addDownload(meta);
+      } else {
+        const meta = await downloadChapter(currentSlug, chapter.number, chapter.pageCount);
+        addDownload(meta);
+      }
     } catch {
-      // Falha de rede/FS no mock: capítulo continua disponível online.
+      // Falha de rede/FS: capítulo continua disponível online.
     } finally {
       setDownloadingChapters((current) => ({ ...current, [key]: false }));
     }
   }
+
+  async function handleToggleFavorite() {
+    toggleFavorite(currentSeries.slug);
+    if (apiMode && user) {
+      try {
+        if (isFavorite) {
+          await removeFavorite(currentSeries.id);
+        } else {
+          await addFavorite(currentSeries.id);
+        }
+      } catch {
+        toggleFavorite(currentSeries.slug);
+      }
+    }
+  }
+
+  async function handleToggleFollow() {
+    toggleFollow(currentSeries.slug);
+    if (apiMode && user) {
+      try {
+        if (isFollowing) {
+          await unfollowSeries(currentSeries.id);
+        } else {
+          await followSeries(currentSeries.id);
+        }
+      } catch {
+        toggleFollow(currentSeries.slug);
+      }
+    }
+  }
+
+  const firstChapterNumber =
+    chapters.length > 0 ? Math.min(...chapters.map((c) => c.number)) : 1;
 
   return (
     <FlatList
@@ -88,7 +193,7 @@ export default function SeriesDetailScreen() {
           read={Boolean(readChapters[chapterKey(series.slug, item.number)])}
           downloaded={Boolean(downloads[chapterKey(series.slug, item.number)])}
           downloading={Boolean(downloadingChapters[chapterKey(series.slug, item.number)])}
-          onDownload={() => void handleDownload(item.number, item.pageCount)}
+          onDownload={() => void handleDownload(item)}
           onPress={() => openChapter(item.number)}
         />
       )}
@@ -103,7 +208,9 @@ export default function SeriesDetailScreen() {
             />
             <View style={styles.headerInfo}>
               <Text style={styles.title}>{series.title}</Text>
-              <Text style={styles.author}>por {series.author}</Text>
+              {series.author ? (
+                <Text style={styles.author}>por {series.author}</Text>
+              ) : null}
               <Text style={styles.meta}>
                 ★ {series.rating.toFixed(1)} • {typeLabel}
               </Text>
@@ -132,7 +239,7 @@ export default function SeriesDetailScreen() {
           <View style={styles.actions}>
             <Pressable
               style={[styles.actionButton, isFavorite ? styles.actionButtonActive : null]}
-              onPress={() => toggleFavorite(series.slug)}
+              onPress={() => void handleToggleFavorite()}
               accessibilityRole="button"
               accessibilityState={{ selected: isFavorite }}
             >
@@ -147,7 +254,7 @@ export default function SeriesDetailScreen() {
             </Pressable>
             <Pressable
               style={[styles.actionButton, isFollowing ? styles.actionButtonActive : null]}
-              onPress={() => toggleFollow(series.slug)}
+              onPress={() => void handleToggleFollow()}
               accessibilityRole="button"
               accessibilityState={{ selected: isFollowing }}
             >
@@ -164,7 +271,7 @@ export default function SeriesDetailScreen() {
 
           <Pressable
             style={styles.readButton}
-            onPress={() => openChapter(seriesProgress ? seriesProgress.chapter : 1)}
+            onPress={() => openChapter(seriesProgress ? seriesProgress.chapter : firstChapterNumber)}
             accessibilityRole="button"
           >
             <Ionicons name="play" size={16} color="#ffffff" />

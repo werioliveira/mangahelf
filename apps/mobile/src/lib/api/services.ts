@@ -4,11 +4,13 @@ import { clearToken, setToken } from '../auth';
 import type {
   Access,
   MockChapter,
+  MockNotification,
   MockPage,
   MockSeries,
   SeriesStatus,
   SeriesType,
 } from '../mock';
+import { coverUrl, resolveCoverUrl } from '../images';
 
 type Schemas = components['schemas'];
 type ApiSeries = Schemas['Series'];
@@ -52,6 +54,7 @@ function toType(value: string | undefined): SeriesType {
 }
 
 export function mapSeries(series: ApiSeries): MockSeries {
+  const raw = series as ApiSeries & { cover_storage_key?: string };
   return {
     id: series.id ?? series.slug ?? '',
     slug: series.slug ?? '',
@@ -61,7 +64,8 @@ export function mapSeries(series: ApiSeries): MockSeries {
     type: toType(series.type),
     genres: (series.genres ?? []).map((genre) => genre.name ?? '').filter(Boolean),
     synopsis: series.synopsis ?? '',
-    coverUrl: series.cover_url ?? '',
+    coverUrl: resolveCoverUrl(series.cover_url, raw.cover_storage_key),
+    coverStorageKey: raw.cover_storage_key,
     access: toAccess(series.access),
     rating: series.rating_avg ?? 0,
     chapterCount: series.chapter_count ?? 0,
@@ -79,7 +83,10 @@ export function mapSearchResult(result: ApiSearchResult): MockSeries {
     type: toType(result.type),
     genres: [],
     synopsis: result.synopsis ?? '',
-    coverUrl: result.cover_url ?? '',
+    coverUrl: resolveCoverUrl(
+      result.cover_url,
+      (result as { cover_storage_key?: string }).cover_storage_key,
+    ),
     access: toAccess(result.access),
     rating: result.rating ?? 0,
     chapterCount: result.chapters ?? 0,
@@ -123,7 +130,14 @@ export async function checkServer(url: string): Promise<boolean> {
     return false;
   }
   const data: unknown = await response.json();
-  return Array.isArray(data);
+  if (Array.isArray(data)) {
+    return true;
+  }
+  return (
+    typeof data === 'object' &&
+    data !== null &&
+    Array.isArray((data as { settings?: unknown }).settings)
+  );
 }
 
 export async function fetchRanking(
@@ -180,25 +194,52 @@ export async function fetchChapters(
   seriesSlug: string,
 ): Promise<MockChapter[]> {
   const client = await getApiClient();
-  const data = await unwrap(
-    client.GET('/chapters', { params: { query: { series_id: seriesId } } }),
-    'GET /chapters',
-  );
-  const list = (data as { chapters?: ApiChapter[] } | ApiChapter[] | undefined) ?? [];
-  const chapters = Array.isArray(list) ? list : (list.chapters ?? []);
-  return chapters
+  const all: ApiChapter[] = [];
+  let cursor: string | undefined;
+  // Modo paginado ({items, next_cursor}); binários antigos retornam array puro.
+  for (let pageIndex = 0; pageIndex < 10; pageIndex += 1) {
+    const data = await unwrap(
+      client.GET('/chapters', {
+        params: { query: { series_id: seriesId, limit: 100, cursor } },
+      }),
+      'GET /chapters',
+    );
+    const payload = data as
+      | ApiChapter[]
+      | { items?: ApiChapter[]; chapters?: ApiChapter[]; next_cursor?: string };
+    if (Array.isArray(payload)) {
+      all.push(...payload);
+      break;
+    }
+    const items = payload.items ?? payload.chapters ?? [];
+    all.push(...items);
+    cursor = payload.next_cursor || undefined;
+    if (!cursor || items.length === 0) {
+      break;
+    }
+  }
+  return all
     .map((chapter) => mapChapter(chapter, seriesSlug))
     .sort((a, b) => b.number - a.number);
 }
 
+export interface ChapterPagesOptions {
+  variant?: 'full' | 'thumb';
+  w?: number;
+  format?: 'webp';
+}
+
 export async function fetchChapterPages(
   chapterId: string,
-  variant?: 'full' | 'thumb',
+  options?: ChapterPagesOptions,
 ): Promise<MockPage[]> {
   const client = await getApiClient();
   const data = await unwrap(
     client.GET('/chapters/{id}/pages', {
-      params: { path: { id: chapterId }, query: { variant } },
+      params: {
+        path: { id: chapterId },
+        query: { variant: options?.variant, w: options?.w, format: options?.format },
+      },
     }),
     'GET /chapters/{id}/pages',
   );
@@ -225,7 +266,8 @@ export async function fetchRecentUpdates(limit = 12): Promise<SeriesUpdateData[]
 export async function fetchFavorites(): Promise<MockSeries[]> {
   const client = await getApiClient();
   const data = await unwrap(client.GET('/favorites'), 'GET /favorites');
-  const list = ((data as { favorites?: ApiSeries[] }).favorites ?? []) as ApiSeries[];
+  const payload = data as ApiSeries[] | { items?: ApiSeries[]; favorites?: ApiSeries[] };
+  const list = Array.isArray(payload) ? payload : (payload.items ?? payload.favorites ?? []);
   return list.map(mapSeries);
 }
 
@@ -245,12 +287,40 @@ export async function removeFavorite(seriesId: string): Promise<void> {
   );
 }
 
-export async function fetchFollows(cursor?: string, limit = 10): Promise<unknown> {
+function mapFollowItem(raw: unknown): MockSeries {
+  const f = (raw ?? {}) as Record<string, unknown>;
+  const id = String(f.seriesId ?? f.series_id ?? f.id ?? '');
+  const slug = String(f.slug ?? f.series_slug ?? '');
+  const coverRaw = String(
+    f.coverStorageKey ?? f.cover_storage_key ?? f.cover_url ?? f.cover ?? '',
+  );
+  return {
+    id,
+    slug,
+    title: String(f.title ?? f.series_title ?? 'Sem título'),
+    author: '',
+    status: toStatus(typeof f.status === 'string' ? f.status : undefined),
+    type: toType(typeof f.type === 'string' ? f.type : undefined),
+    genres: [],
+    synopsis: '',
+    coverUrl: coverUrl(coverRaw),
+    coverStorageKey: coverRaw,
+    access: 'public',
+    rating: 0,
+    chapterCount: 0,
+    updatedAt: typeof f.followedAt === 'string' ? f.followedAt : '',
+  };
+}
+
+export async function fetchFollows(cursor?: string, limit = 10): Promise<MockSeries[]> {
   const client = await getApiClient();
-  return unwrap(
+  const data = await unwrap(
     client.GET('/me/follows', { params: { query: { cursor, limit } } }),
     'GET /me/follows',
   );
+  const payload = data as { items?: unknown[]; next_cursor?: string; nextCursor?: string } | unknown[];
+  const items = Array.isArray(payload) ? payload : (payload.items ?? []);
+  return items.map(mapFollowItem);
 }
 
 export async function followSeries(seriesId: string): Promise<void> {
@@ -269,11 +339,39 @@ export async function unfollowSeries(seriesId: string): Promise<void> {
   );
 }
 
-export async function fetchNotifications(): Promise<Schemas['NotificationItem'][]> {
+export function mapNotification(raw: Schemas['NotificationItem']): MockNotification {
+  const n = raw as Schemas['NotificationItem'] & {
+    series_slug?: string;
+    chapter_number?: number;
+    chapter_title?: string;
+    series_title?: string;
+    cover_url?: string;
+    cover?: string;
+    created_at?: string;
+    manga_id?: string;
+  };
+  return {
+    id: n.id ?? '',
+    slug: n.series_slug ?? n.manga_id ?? '',
+    seriesTitle: n.series_title ?? n.title ?? '',
+    coverUrl: n.cover_url ?? n.cover ?? '',
+    chapterNumber: n.chapter_number ?? 0,
+    chapterTitle: n.chapter_title ?? '',
+    publishedAt: n.created_at ?? '',
+  };
+}
+
+export async function fetchNotifications(): Promise<MockNotification[]> {
   const client = await getApiClient();
-  const data = await unwrap(client.GET('/me/notifications'), 'GET /me/notifications');
-  return ((data as { notifications?: Schemas['NotificationItem'][] }).notifications ??
-    []) as Schemas['NotificationItem'][];
+  const data = await unwrap(
+    client.GET('/me/notifications', { params: { query: { limit: 50 } } }),
+    'GET /me/notifications',
+  );
+  const payload = data as
+    | Schemas['NotificationItem'][]
+    | { items?: Schemas['NotificationItem'][]; notifications?: Schemas['NotificationItem'][] };
+  const list = Array.isArray(payload) ? payload : (payload.items ?? payload.notifications ?? []);
+  return list.map(mapNotification);
 }
 
 export async function markNotificationRead(
@@ -346,6 +444,46 @@ export async function clearReadingHistory(): Promise<void> {
   await expectOk(client.DELETE('/me/reading-history'), 'DELETE /me/reading-history');
 }
 
+export async function deleteReadingHistorySeries(seriesId: string): Promise<void> {
+  const client = await getApiClient();
+  await expectOk(
+    client.DELETE('/me/reading-history/{series_id}', {
+      params: { path: { series_id: seriesId } },
+    }),
+    'DELETE /me/reading-history/{series_id}',
+  );
+}
+
+export interface ApiHistoryEntry {
+  seriesId: string;
+  slug: string;
+  title: string;
+  coverUrl: string;
+  chapter: number;
+  chapterTitle: string;
+  page: number;
+  pageCount: number;
+  progress: number;
+  finished: boolean;
+  updatedAt: string;
+}
+
+export function mapReadingHistoryItem(item: Schemas['ReadingHistoryItem']): ApiHistoryEntry {
+  return {
+    seriesId: item.series_id ?? '',
+    slug: item.series_slug ?? '',
+    title: item.series_title ?? 'Sem título',
+    coverUrl: coverUrl(item.cover_storage_key),
+    chapter: item.last_chapter?.number ?? 0,
+    chapterTitle: item.last_chapter?.title ?? '',
+    page: item.page ?? 1,
+    pageCount: item.page_count ?? 0,
+    progress: item.progress ?? 0,
+    finished: Boolean(item.finished),
+    updatedAt: item.updated_at ?? '',
+  };
+}
+
 export async function fetchVipMe(): Promise<Schemas['VipStatus']> {
   const client = await getApiClient();
   return unwrap(client.GET('/vip/me'), 'GET /vip/me');
@@ -365,8 +503,8 @@ export async function logout(): Promise<void> {
 export async function fetchSessions(): Promise<Schemas['Session'][]> {
   const client = await getApiClient();
   const data = await unwrap(client.GET('/auth/sessions'), 'GET /auth/sessions');
-  return ((data as { sessions?: Schemas['Session'][] }).sessions ??
-    []) as Schemas['Session'][];
+  const payload = data as Schemas['Session'][] | { sessions?: Schemas['Session'][] };
+  return Array.isArray(payload) ? payload : (payload.sessions ?? []);
 }
 
 export async function revokeSession(id: string): Promise<void> {
@@ -424,7 +562,7 @@ export interface HomeData {
   continueReading: Schemas['ReadingHistoryItem'][];
   ranking: MockSeries[];
   latest: MockSeries[];
-  following: unknown;
+  following: MockSeries[];
 }
 
 export async function fetchHomeData(): Promise<HomeData> {
@@ -439,6 +577,6 @@ export async function fetchHomeData(): Promise<HomeData> {
     continueReading: history.status === 'fulfilled' ? history.value : [],
     ranking: ranking.status === 'fulfilled' ? ranking.value : [],
     latest: latest.status === 'fulfilled' ? latest.value.results : [],
-    following: following.status === 'fulfilled' ? following.value : null,
+    following: following.status === 'fulfilled' ? following.value : [],
   };
 }
