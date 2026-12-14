@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -40,7 +41,19 @@ export default function HomeScreen() {
   const [apiUpdates, setApiUpdates] = useState<SeriesUpdateData[] | null>(null);
   const [apiHistory, setApiHistory] = useState<ApiHistoryEntry[] | null>(null);
   const [apiUnread, setApiUnread] = useState(0);
-  const loading = apiMode && apiUpdates === null && apiHistory === null;
+  const [updatesFailed, setUpdatesFailed] = useState(false);
+  const [historyFailed, setHistoryFailed] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+  const loadingUpdates = apiMode && apiUpdates === null && !updatesFailed;
+  const loadingHistory = apiMode && apiHistory === null && !historyFailed;
+
+  function retryLoad() {
+    setApiUpdates(null);
+    setApiHistory(null);
+    setUpdatesFailed(false);
+    setHistoryFailed(false);
+    setReloadKey((value) => value + 1);
+  }
 
   useEffect(() => {
     if (!apiMode) {
@@ -57,9 +70,13 @@ export default function HomeScreen() {
       }
       if (updatesRes.status === 'fulfilled') {
         setApiUpdates(updatesRes.value);
+      } else {
+        setUpdatesFailed(true);
       }
       if (historyRes.status === 'fulfilled') {
         setApiHistory(historyRes.value.map(mapReadingHistoryItem));
+      } else {
+        setHistoryFailed(true);
       }
       if (notifsRes.status === 'fulfilled') {
         setApiUnread(notifsRes.value.length);
@@ -68,9 +85,9 @@ export default function HomeScreen() {
     return () => {
       cancelled = true;
     };
-  }, [apiMode, user]);
+  }, [apiMode, user, reloadKey]);
 
-  const updates = apiMode && apiUpdates ? apiUpdates : mockUpdates;
+  const updates = apiMode ? (apiUpdates ?? []) : mockUpdates;
 
   const following = useLibraryStore((state) => state.following);
   const progress = useLibraryStore((state) => state.progress);
@@ -87,7 +104,10 @@ export default function HomeScreen() {
   }, [apiMode, apiUnread, following, progress, readNotificationIds]);
 
   const continueCards = useMemo(() => {
-    if (apiMode && apiHistory) {
+    if (apiMode) {
+      if (!apiHistory) {
+        return [];
+      }
       return apiHistory.map((item) => ({
         slug: item.slug,
         title: item.title,
@@ -143,7 +163,11 @@ export default function HomeScreen() {
       <SectionHeader icon="play-circle-outline" title="Continuar lendo" />
       {continueCards.length === 0 ? (
         <Text style={styles.emptyContinue}>
-          {loading ? 'Carregando…' : 'Nada por aqui ainda. Comece a ler uma série.'}
+          {loadingHistory
+            ? 'Carregando…'
+            : historyFailed
+              ? 'Não foi possível carregar seu histórico do servidor.'
+              : 'Nada por aqui ainda. Comece a ler uma série.'}
         </Text>
       ) : (
         <ScrollView horizontal showsHorizontalScrollIndicator={false}>
@@ -184,8 +208,30 @@ export default function HomeScreen() {
         title="Atualizações recentes"
         subtitle="Últimos capítulos lançados"
       />
-      {loading && updates.length === 0 ? (
-        <Text style={styles.emptyContinue}>Carregando atualizações…</Text>
+      {loadingUpdates ? (
+        <View style={styles.statusWrap}>
+          <ActivityIndicator color={colors.primary} />
+          <Text style={styles.emptyContinue}>Carregando atualizações…</Text>
+        </View>
+      ) : null}
+      {apiMode && updatesFailed ? (
+        <View style={styles.statusWrap}>
+          <Text style={styles.emptyContinue}>
+            Não foi possível carregar as atualizações do servidor. Confira o endereço da
+            instância e a rede.
+          </Text>
+          <Pressable
+            style={styles.retryButton}
+            onPress={retryLoad}
+            accessibilityRole="button"
+            accessibilityLabel="Tentar carregar novamente"
+          >
+            <Text style={styles.retryText}>Tentar novamente</Text>
+          </Pressable>
+        </View>
+      ) : null}
+      {apiMode && !loadingUpdates && !updatesFailed && updates.length === 0 ? (
+        <Text style={styles.emptyContinue}>Nenhuma atualização encontrada.</Text>
       ) : null}
       <View style={styles.grid}>
         {updates.map(({ series, chapters }) => (
@@ -300,6 +346,24 @@ const styles = StyleSheet.create({
     color: colors.textMuted,
     fontSize: 13,
     marginBottom: spacing.md,
+  },
+  statusWrap: {
+    gap: spacing.sm,
+    marginBottom: spacing.md,
+  },
+  retryButton: {
+    alignSelf: 'flex-start',
+    backgroundColor: colors.surfaceElevated,
+    borderColor: colors.border,
+    borderWidth: 1,
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+  },
+  retryText: {
+    color: colors.accent,
+    fontSize: 13,
+    fontWeight: '700',
   },
   grid: {
     flexDirection: 'row',

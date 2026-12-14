@@ -258,7 +258,10 @@ export async function fetchRecentUpdates(limit = 12): Promise<SeriesUpdateData[]
   return Promise.all(
     results.map(async (series) => ({
       series,
-      chapters: (await fetchChapters(series.id, series.slug)).slice(0, 3),
+      // Uma série sem capítulos acessíveis não deve derrubar a home inteira.
+      chapters: await fetchChapters(series.id, series.slug)
+        .then((chapters) => chapters.slice(0, 3))
+        .catch(() => []),
     })),
   );
 }

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { rankingSeries, type MockSeries } from '@/lib/mock';
@@ -12,6 +12,14 @@ export default function RankingScreen() {
   const apiMode = useApiMode();
   const mockRanking = useMemo(() => rankingSeries(10), []);
   const [apiRanking, setApiRanking] = useState<MockSeries[] | null>(null);
+  const [apiFailed, setApiFailed] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+
+  function retryLoad() {
+    setApiRanking(null);
+    setApiFailed(false);
+    setReloadKey((value) => value + 1);
+  }
 
   useEffect(() => {
     if (!apiMode) {
@@ -24,17 +32,48 @@ export default function RankingScreen() {
           setApiRanking(list);
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!cancelled) {
+          setApiFailed(true);
+        }
+      });
     return () => {
       cancelled = true;
     };
-  }, [apiMode]);
+  }, [apiMode, reloadKey]);
 
-  const ranking = apiMode && apiRanking ? apiRanking : mockRanking;
+  const ranking = apiMode ? (apiRanking ?? []) : mockRanking;
+  const loadingRanking = apiMode && apiRanking === null && !apiFailed;
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
       <SectionHeader icon="flame" title="Top 10" subtitle="Os mais populares da semana" />
+
+      {loadingRanking ? (
+        <View style={styles.statusWrap}>
+          <ActivityIndicator color={colors.primary} />
+          <Text style={styles.statusText}>Carregando ranking…</Text>
+        </View>
+      ) : null}
+      {apiMode && apiFailed ? (
+        <View style={styles.statusWrap}>
+          <Text style={styles.statusText}>
+            Não foi possível carregar o ranking do servidor. Confira o endereço da instância e a
+            rede.
+          </Text>
+          <Pressable
+            style={styles.retryButton}
+            onPress={retryLoad}
+            accessibilityRole="button"
+            accessibilityLabel="Tentar carregar novamente"
+          >
+            <Text style={styles.retryText}>Tentar novamente</Text>
+          </Pressable>
+        </View>
+      ) : null}
+      {apiMode && !loadingRanking && !apiFailed && ranking.length === 0 ? (
+        <Text style={styles.statusText}>Nenhum título no ranking semanal.</Text>
+      ) : null}
 
       <View style={styles.list}>
         {ranking.map((series, index) => {
@@ -92,6 +131,29 @@ const styles = StyleSheet.create({
     color: colors.textMuted,
     fontSize: 13,
     marginTop: spacing.xs,
+  },
+  statusWrap: {
+    gap: spacing.sm,
+    marginBottom: spacing.md,
+  },
+  statusText: {
+    color: colors.textMuted,
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  retryButton: {
+    alignSelf: 'flex-start',
+    backgroundColor: colors.surfaceElevated,
+    borderColor: colors.border,
+    borderWidth: 1,
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+  },
+  retryText: {
+    color: colors.accent,
+    fontSize: 13,
+    fontWeight: '700',
   },
   list: {
     gap: spacing.sm,
