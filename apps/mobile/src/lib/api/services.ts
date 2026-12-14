@@ -18,12 +18,12 @@ type ApiChapter = Schemas['Chapter'];
 type ApiPage = Schemas['PageResponse'];
 type ApiSearchResult = Schemas['SearchSeriesResult'];
 
-type FetchResult<T> = { data?: T; error?: unknown };
+type FetchResult<T> = { data?: T; error?: unknown; response?: { status: number } };
 
 async function unwrap<T>(pending: Promise<FetchResult<T>>, context: string): Promise<T> {
-  const { data, error } = await pending;
+  const { data, error, response } = await pending;
   if (error !== undefined || data === undefined) {
-    throw new Error(`${context} falhou`);
+    throw new Error(`${context} falhou (HTTP ${response?.status ?? 'rede/parse'})`);
   }
   return data;
 }
@@ -32,9 +32,9 @@ async function expectOk(
   pending: Promise<FetchResult<unknown>>,
   context: string,
 ): Promise<void> {
-  const { error } = await pending;
+  const { error, response } = await pending;
   if (error !== undefined) {
-    throw new Error(`${context} falhou`);
+    throw new Error(`${context} falhou (HTTP ${response?.status ?? 'rede/parse'})`);
   }
 }
 

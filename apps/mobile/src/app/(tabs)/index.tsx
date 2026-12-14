@@ -42,6 +42,7 @@ export default function HomeScreen() {
   const [apiHistory, setApiHistory] = useState<ApiHistoryEntry[] | null>(null);
   const [apiUnread, setApiUnread] = useState(0);
   const [updatesFailed, setUpdatesFailed] = useState(false);
+  const [updatesError, setUpdatesError] = useState<string | null>(null);
   const [historyFailed, setHistoryFailed] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const loadingUpdates = apiMode && apiUpdates === null && !updatesFailed;
@@ -51,6 +52,7 @@ export default function HomeScreen() {
     setApiUpdates(null);
     setApiHistory(null);
     setUpdatesFailed(false);
+    setUpdatesError(null);
     setHistoryFailed(false);
     setReloadKey((value) => value + 1);
   }
@@ -69,9 +71,14 @@ export default function HomeScreen() {
         return;
       }
       if (updatesRes.status === 'fulfilled') {
+        console.log('[home] atualizações OK:', updatesRes.value.length, 'série(s)');
         setApiUpdates(updatesRes.value);
       } else {
+        console.log('[home] atualizações FALHOU:', updatesRes.reason);
         setUpdatesFailed(true);
+        setUpdatesError(
+          updatesRes.reason instanceof Error ? updatesRes.reason.message : String(updatesRes.reason),
+        );
       }
       if (historyRes.status === 'fulfilled') {
         setApiHistory(historyRes.value.map(mapReadingHistoryItem));
@@ -219,6 +226,7 @@ export default function HomeScreen() {
           <Text style={styles.emptyContinue}>
             Não foi possível carregar as atualizações. Confira sua conexão e tente novamente.
           </Text>
+          {updatesError ? <Text style={styles.emptyContinue}>{updatesError}</Text> : null}
           <Pressable
             style={styles.retryButton}
             onPress={retryLoad}

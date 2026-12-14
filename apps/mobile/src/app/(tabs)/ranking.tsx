@@ -13,11 +13,13 @@ export default function RankingScreen() {
   const mockRanking = useMemo(() => rankingSeries(10), []);
   const [apiRanking, setApiRanking] = useState<MockSeries[] | null>(null);
   const [apiFailed, setApiFailed] = useState(false);
+  const [apiError, setApiError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
 
   function retryLoad() {
     setApiRanking(null);
     setApiFailed(false);
+    setApiError(null);
     setReloadKey((value) => value + 1);
   }
 
@@ -28,13 +30,16 @@ export default function RankingScreen() {
     let cancelled = false;
     fetchRanking('weekly', 10)
       .then((list) => {
+        console.log('[ranking] OK:', list.length, 'item(ns)');
         if (!cancelled) {
           setApiRanking(list);
         }
       })
-      .catch(() => {
+      .catch((err) => {
+        console.log('[ranking] FALHOU:', err);
         if (!cancelled) {
           setApiFailed(true);
+          setApiError(err instanceof Error ? err.message : String(err));
         }
       });
     return () => {
@@ -60,6 +65,7 @@ export default function RankingScreen() {
           <Text style={styles.statusText}>
             Não foi possível carregar o ranking. Confira sua conexão e tente novamente.
           </Text>
+          {apiError ? <Text style={styles.statusText}>{apiError}</Text> : null}
           <Pressable
             style={styles.retryButton}
             onPress={retryLoad}
