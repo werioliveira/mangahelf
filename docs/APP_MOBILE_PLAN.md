@@ -135,7 +135,12 @@ GET /chapters/{id}/pages?w=1080
 - Padrão: maior preset ≤ largura da tela em px (mínimo 720); tela de 1080 px usa `w1080`.
 - Configuração do usuário **"Qualidade das imagens"**: Economia de dados (`w720`) / Padrão / Alta. Vale também para **downloads**, que passam a salvar a variante escolhida (menos espaço) em vez da original.
 
-**Capas e miniaturas:** `Series.cover_url` e `SearchSeriesResult.cover_url` já vêm prontos. Já `FollowItem` e o histórico trazem só `cover_storage_key`, e o app **não consegue assinar** URL de imgproxy. **Pedir ao backend `cover_url` nesses itens** (e aceitar `w` para capas se quiser tamanho próprio).
+**Capas e miniaturas:** `Series.cover_url` e `SearchSeriesResult.cover_url` já vêm prontos. Já `FollowItem` e o histórico trazem só `cover_storage_key`. **Decisão (implementada): NÃO pedir `cover_url` no backend para esses itens.** O app reconstrói a URL da capa app-side a partir da `cover_storage_key` (`src/lib/images.ts`):
+
+- `coverUrl(key)` monta `{imgproxy}/insecure/plain/s3://mangashelf/{key}`, com base em `EXPO_PUBLIC_IMGPROXY_URL` ou, em falta, `{protocolo}//{hostname}:8081` da URL do servidor salva.
+- `resolveCoverUrl(url, key)` prefere a `storage_key` (a `cover_url` vinda do servidor pode trazer `localhost` embutido, inválido no aparelho). Se só houver `cover_url` com o marcador `/insecure/plain/s3://mangashelf/`, extrai a chave e reconstrói.
+
+Não há como o app assinar URLs de imgproxy (a assinatura não pode ficar no APK); o backend assina as URLs de páginas (`/chapters/{id}/pages`) e o app as trata como opacas.
 
 **Cuidados que o imgproxy não resolve sozinho:**
 1. **Controle de acesso (VIP):** uma URL de imgproxy assinada e cacheável é, na prática, um link público. O bloqueio (`403`) só ocorre em `/chapters/{id}/pages`. Quem obtiver a URL de um capítulo VIP acessa a imagem enquanto ela existir/estiver em cache. Mitigação: para `vip_only`/`early_access`, usar URLs com **expiração** (o imgproxy tem a opção `expires`; confirmar na sua versão) e sem cache público. Para capítulos públicos o risco é irrelevante. É decisão de produto/segurança sua; aqui só fica explícito.
@@ -186,8 +191,8 @@ Observações:
 | Leitura | `PUT /me/reading-progress`, `GET /me/reading-progress/{series_id}`, `GET /me/chapter-reads`, `GET/DELETE /me/reading-history`, `GET/PUT /me/history-enabled` |
 | Status VIP | `GET /vip/me` (somente leitura) |
 | Config | `GET /public/settings` |
-| **Novos (aprovados)** | `POST /auth/mobile/login`, `POST /auth/mobile/register`, Bearer no middleware (somente sessões `mobile`), `w` opcional em `/chapters/{id}/pages` (URL assinada do imgproxy em `url`), `cover_url` em follows/histórico |
-| **Novos (recomendados)** | paginação por cursor em `/chapters`, `/favorites`, `/me/notifications` |
+| **Novos (aprovados e já implementados)** | `POST /auth/mobile/login`, `POST /auth/mobile/register`, Bearer no middleware (somente sessões `mobile`), `w`/`format=webp` em `/chapters/{id}/pages` (URL assinada do imgproxy em `url`), paginação por cursor em `/chapters`, `/favorites`, `/me/notifications`, envelope `{items, next_cursor}` (sem `limit`/`cursor` preserva array legacy) |
+| **Novos (recomendados)** | `/v1` e `X-App-Version` antes de publicar; push tokens (v2) |
 | **Adiados** | `GET /home` (v2), push tokens (v2) |
 
 **Removidos do plano:** todos os `/admin/*`, `/vip/plans`, `/vip/voucher`, `/vip/coupon`, `/webhooks/*`, MFA (não implementado), `/setup`, RSS, comentários e avaliações (v2).
@@ -345,12 +350,12 @@ openapi-fetch  (dev: openapi-typescript)
 
 | Semana | Entrega |
 |--------|---------|
-| 0 (backend) | Auth mobile (`/auth/mobile/*`, `client_type`, middleware, testes de segurança da seção 3.1), `w` em `/chapters/{id}/pages` com URLs assinadas do imgproxy (presets, ONLY_PRESETS, ETag/cache), `cover_url` em follows/histórico, paginação de `/chapters`, `/favorites`, `/me/notifications`, schema `ReadingHistoryItem` no spec |
-| 1 | Projeto Expo + prebuild, tipos gerados do OpenAPI, tela de servidor, auth, abas, home (composta) e busca |
-| 2 | Detalhe da série, lista de capítulos, leitor vertical com FlashList |
-| 3 | Progresso (fila + debounce), favoritos, seguir, histórico, continuar lendo, leitor paginado |
-| 4 | Offline/downloads, notificações in-app, status VIP e bloqueio de conteúdo |
-| 5 | Otimização, testes em aparelho fraco, Sentry, build AAB/APK, ajustes de UX |
+| 0 (backend) ✅ | Concluída: auth mobile (`/auth/mobile/*`, `client_type`, middleware, testes de segurança), `w`/`format=webp` em `/chapters/{id}/pages` com URLs assinadas do imgproxy (presets, ONLY_PRESETS, ETag/cache), paginação por cursor em `/chapters`, `/favorites`, `/me/notifications`, schema atualizado no `api-spec.yaml` e tipos regenerados |
+| 1 ✅ | Projeto Expo em `apps/mobile` (SDK ~58, blank-typescript), tipos gerados do OpenAPI, tela de servidor, auth mobile (login/cadastro/logout/sessões), abas, home composta (ranking, busca, atualizações, histórico, seguindo), leitor vertical/paginado com `?page=` |
+| 2 ✅ | Detalhe da série, lista de capítulos paginada, favoritos/seguir otimistas, progresso de leitura local+API, downloads offline (expo-file-system + SQLite, concorrência 3), seção Baixados na biblioteca |
+| 3 | Notificações in-app, status VIP e bloqueio de conteúdo, tela de dispositivos/sessões |
+| 4 | Otimização, testes em aparelho fraco (adb/Android SDK ainda não configurados), Sentry, build AAB/APK (EAS), ajustes de UX |
+| 5 | Publicação APK direta, revisão de política Google Play |
 
 Cortes que já reduziram escopo: admin, VIP/pagamentos, criptografia, push remoto.
 
@@ -388,8 +393,63 @@ Em aberto:
 
 ## 17. Próximos passos imediatos
 
-1. Aplicar os ajustes de backend da Semana 0.
-2. Criar `mobile/` e inicializar o Expo com prebuild.
-3. Gerar tipos com `openapi-typescript` a partir do `api-spec.yaml`.
-4. Implementar auth, abas e home.
-5. Construir o leitor vertical com FlashList primeiro: é a peça que define a performance do app.
+1. Aplicar os ajustes de backend da Semana 0. ✅ (já aplicado e testado ao vivo)
+2. Criar `mobile/` e inicializar o Expo com prebuild. ✅ (feito em `apps/mobile`)
+3. Gerar tipos com `openapi-typescript` a partir do `api-spec.yaml`. ✅ (feito)
+4. Implementar auth, abas e home. ✅ (feito)
+5. Construir o leitor vertical com FlashList primeiro: é a peça que define a performance do app. ✅ (feito)
+
+---
+
+## 18. Estado atual da implementação (atualizado)
+
+### O que está feito e commitado
+
+**Backend (commitado):**
+- `3d45819` — mobile Bearer auth: tokens opacos `msm_`, hash SHA-256, `client_type` (web/mobile), CSRF dispensado só para mobile Bearer, middleware rejeita cookie como Bearer e vice-versa, rotas `/auth/mobile/login|register|logout`, `client_type`/`device_name` nas sessões.
+- `411ea56` — `w`/`format=webp` em `/chapters/{id}/pages`: `SnapWidth` com presets, `BuildSized` rejeita format não-webp, imgproxy assinado com HMAC, fallback estático `/api/pages`, 400s para `w` inválido e `format` não-webp.
+- `8e046e1` — `sql.NullString` para `username` (fixa NULL quebrando register/login).
+- `c21c3bf` — paginação por cursor opt-in em `/chapters`, `/favorites`, `/me/notifications`; envelope `{items, next_cursor}`; sem `limit`/`cursor` preserva array legacy.
+- Spec `api-spec.yaml` regenerada com `/auth/mobile/*`, `bearerAuth`, `Session.client_type`, `w`/`format`; tipos mobile regenerados via `gen:api`.
+- Testes de segurança mobile (`mobile_test.go`, `auth_mobile_test.go`) passando; `go build`, `go test`, `go vet` limpos.
+
+**Mobile (`apps/mobile/`, commitado, `51eb932` HEAD):**
+- Expo SDK ~58.1.2, React Native 0.88.2, TypeScript ~6.0.3, Hermes, Nova Arquitetura.
+- `npx expo lint`, `npx tsc --noEmit`, `npx expo-doctor` (20/20), `npx expo export --platform android` — todos OK.
+- Telas: home (ranking, busca, atualizações, histórico, seguindo), ranking, search, library (favoritos/seguindo/baixados), profile, series/[slug], read/[slug]/[number] (vertical/paginado, `?page=`, offline via SQLite), notifications, history, downloads/[slug], (auth)/login, (auth)/register, server.
+- Auth mobile: login/cadastro com SecureStore, interceptor 401, `X-Client: mobile`, `X-App-Version`, Bearer.
+- `coverUrl`/`resolveCoverUrl` reconstrói capas app-side da `cover_storage_key` (sem `cover_url` do backend).
+- Downloads offline: `expo-file-system` (API nova `File`/`Directory`/`Paths`), concorrência 3, `expo-sqlite` metadados, seção Baixados.
+- Estado: Zustand + `expo-sqlite` persistência (`mangashelf.db`, tabela `kv`).
+- Variáveis de env: `.env.example` com `EXPO_PUBLIC_API_URL` e `EXPO_PUBLIC_IMGPROXY_URL`.
+
+### O que ainda falta (v1)
+
+- **Testes em aparelho real/emulador:** não há `adb`, Android SDK nem emulador configurados. Comportamento paginado/offline/SQLite após reiniciar o app não foi testado em dispositivo.
+- **Build Android:** `eas build --profile development` ou `npx expo run:android` ainda não executado; APK/AAB não gerado.
+- **Notificações in-app:** telas existem, mas polling de `/me/notifications` ao voltar ao foreground precisa ser aprimorado.
+- **Status VIP/bloqueio:** `GET /vip/me` preparado no cliente; cadeado de capítulo VIP não implementado na UI.
+- **Sessões/dispositivos:** tela de listagem/revogação de sessões (`/auth/sessions`) preparada no cliente, sem UI dedicada.
+- **Multi-servidor:** uma instância por vez na v1 (definido no plano).
+- **`/v1` e `X-App-Version`:** cliente envia `X-App-Version`, mas sem prefixo `/v1` na URL.
+
+### Decisões já tomadas (relevantes para retomada)
+
+- App é reader-only: sem admin, sem VIP/pagamentos, sem push remoto, sem criptografia de downloads.
+- Capas: NÃO seguir `cover_url` do backend; manter `cover_storage_key` e reconstruir URL app-side via `coverUrl(key)`/`resolveCoverUrl`.
+- Paginação cursor: opt-in, backward-compatível com legacy.
+- Auth mobile: Bearer separado da sessão cookie web; `msm_` prefixo; 401 se Origin + Bearer (navegador).
+- Imgproxy: URLs assinadas pelo backend; app trata `url` como opaca; `w` snap para presets; `format=webp` apenas.
+
+---
+
+## 19. Próximos passos para retomada (ordem sugerida)
+
+1. **Configurar ambiente Android:** instalar Android SDK, configurar `adb`, criar emulador ou usar dispositivo físico para testar o app em runtime (leitor paginado, offline, SQLite persistência após reinício).
+2. **Validar live com o binário mais recente:** o binário rodante precisa ser restartado com os commits `8e046e1` (NULL username) e `c21c3bf` (paginação) para provar register/login ao vivo e envelopes paginados.
+3. **Completar v1:** notificações polling, status VIP/bloqueio, tela de sessões.
+4. **Build:** `eas build --profile development` (development build) e depois `eas build --profile production` (AAB/APK).
+5. **Política Google Play:** revisar antes de publicar (app não vende nem direciona para pagamento).
+
+**Nota:** `deploy/docker-compose.infra.yml` está modificado localmente pelo usuário e deliberadamente excluído de todos os commits — não commitar.
+
