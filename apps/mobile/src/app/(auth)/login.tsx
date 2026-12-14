@@ -87,14 +87,6 @@ export default function LoginScreen() {
     }
   }
 
-  function handleFirstAccess() {
-    if (router.canGoBack()) {
-      router.back();
-    } else {
-      router.replace('/(auth)/register');
-    }
-  }
-
   return (
     <ScrollView
       style={styles.screen}
@@ -154,13 +146,9 @@ export default function LoginScreen() {
         </Pressable>
       </View>
 
-      <Pressable onPress={handleFirstAccess} accessibilityRole="button" style={styles.centerLink}>
-        <Text style={styles.linkTextMuted}>Primeiro acesso? Comece pelo servidor</Text>
-      </Pressable>
-
       {!apiMode ? (
         <Text style={styles.footnote}>
-          Modo mock: qualquer e-mail e senha válida (12+ caracteres) “entram” localmente.
+          Modo demonstração: build sem instância definida (a URL da API é definida no build).
         </Text>
       ) : null}
     </ScrollView>
@@ -260,10 +248,6 @@ const styles = StyleSheet.create({
   linkTextMuted: {
     color: colors.textMuted,
     fontSize: 14,
-  },
-  centerLink: {
-    alignItems: 'center',
-    marginTop: spacing.md,
   },
   footnote: {
     color: colors.textMuted,

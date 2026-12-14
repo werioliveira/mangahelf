@@ -1,6 +1,5 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
-import { API_URL } from './config';
 import { sqliteStorage } from './storage';
 import type { DownloadedChapterMeta } from './downloads';
 
@@ -19,7 +18,6 @@ export type ReaderMode = 'vertical' | 'paged';
 
 interface LibraryState {
   user: AuthUser | null;
-  serverUrl: string | null;
   favorites: string[];
   following: string[];
   readChapters: Record<string, boolean>;
@@ -29,7 +27,6 @@ interface LibraryState {
   downloads: Record<string, DownloadedChapterMeta>;
   login: (email: string) => void;
   logout: () => void;
-  setServerUrl: (url: string) => void;
   toggleFavorite: (slug: string) => void;
   toggleFollow: (slug: string) => void;
   setFavorites: (slugs: string[]) => void;
@@ -55,7 +52,6 @@ export const useLibraryStore = create<LibraryState>()(
   persist(
     (set) => ({
       user: null,
-      serverUrl: API_URL.length > 0 ? API_URL : null,
       favorites: [],
       following: [],
       readChapters: {},
@@ -65,7 +61,6 @@ export const useLibraryStore = create<LibraryState>()(
       downloads: {},
       login: (email) => set({ user: { email } }),
       logout: () => set({ user: null }),
-      setServerUrl: (url) => set({ serverUrl: url }),
       toggleFavorite: (slug) =>
         set((state) => ({ favorites: toggle(state.favorites, slug) })),
       toggleFollow: (slug) => set((state) => ({ following: toggle(state.following, slug) })),
@@ -112,7 +107,6 @@ export const useLibraryStore = create<LibraryState>()(
       storage: createJSONStorage(() => sqliteStorage),
       partialize: (state) => ({
         user: state.user,
-        serverUrl: state.serverUrl,
         favorites: state.favorites,
         following: state.following,
         readChapters: state.readChapters,

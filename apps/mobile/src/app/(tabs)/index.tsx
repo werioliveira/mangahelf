@@ -217,8 +217,7 @@ export default function HomeScreen() {
       {apiMode && updatesFailed ? (
         <View style={styles.statusWrap}>
           <Text style={styles.emptyContinue}>
-            Não foi possível carregar as atualizações do servidor. Confira o endereço da
-            instância e a rede.
+            Não foi possível carregar as atualizações. Confira sua conexão e tente novamente.
           </Text>
           <Pressable
             style={styles.retryButton}

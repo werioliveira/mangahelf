@@ -168,7 +168,7 @@ export default function RegisterScreen() {
 
       {!apiMode ? (
         <Text style={styles.footnote}>
-          Modo mock: o cadastro é local e não chega a nenhum servidor.
+          Modo demonstração: build sem instância definida (a URL da API é definida no build).
         </Text>
       ) : null}
     </ScrollView>

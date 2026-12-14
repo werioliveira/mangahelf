@@ -1,5 +1,4 @@
 import { API_URL, IMGPROXY_URL } from './config';
-import { useLibraryStore } from './store';
 
 // Resolve a melhor URL de capa: prefere reconstruir da storage_key (a
 // cover_url vinda do servidor pode trazer localhost embutido, inválido no
@@ -34,7 +33,7 @@ export function coverUrl(storageKey: string | null | undefined): string {
   }
   let base = IMGPROXY_URL;
   if (!base) {
-    const server = useLibraryStore.getState().serverUrl ?? API_URL;
+    const server = API_URL;
     if (server) {
       try {
         const parsed = new URL(server);

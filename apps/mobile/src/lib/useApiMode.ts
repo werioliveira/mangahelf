@@ -1,8 +1,8 @@
-import { useLibraryStore } from './store';
+import { API_URL } from './config';
 
-// Modo API quando há servidor configurado (tela de servidor ou
-// EXPO_PUBLIC_API_URL inicializa serverUrl na store). Sem servidor, mock.
+// Modo API é definido no build (EXPO_PUBLIC_API_URL). O usuário não escolhe
+// servidor no app: um build corresponde a uma instância/CMS. Sem URL no build,
+// cai no modo demonstração (mock) apenas para desenvolvimento local.
 export function useApiMode(): boolean {
-  const serverUrl = useLibraryStore((state) => state.serverUrl);
-  return Boolean(serverUrl);
+  return API_URL.length > 0;
 }

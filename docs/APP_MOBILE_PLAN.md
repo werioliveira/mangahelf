@@ -6,7 +6,7 @@ App Android focado em **leitura**, consumindo a API REST existente (contrato em 
 
 **Stack:** React Native + Expo (SDK atual) + TypeScript, com `expo prebuild` (workflow bare/CNG), Hermes e Nova Arquitetura (Fabric/JSI). Sem Expo Go em produção; usar development build.
 
-**Contexto do produto:** o MangaShelf é um SaaS **open source e self-hosted**: cada usuário/organização roda a sua instância. Consequência direta: **o app não tem URL de API fixa** (ver seção 8) e **não é possível amarrar o app a uma única assinatura/APK oficial**.
+**Contexto do produto:** o MangaShelf é um SaaS **open source e self-hosted**: cada usuário/organização roda a sua instância. **Decisão atual:** o app **não pede servidor ao usuário** e não se conecta a vários sites. O desenvolvedor/dono de cada CMS define a URL da API **no build** (`EXPO_PUBLIC_API_URL` / perfil EAS): **um build por site**. Sem URL no build, o app roda em modo demonstração (mock) apenas para desenvolvimento.
 
 **Decisões já tomadas:**
 
@@ -26,7 +26,7 @@ App Android focado em **leitura**, consumindo a API REST existente (contrato em 
 
 | Módulo | Funcionalidades |
 |--------|-----------------|
-| Servidor | Tela inicial para informar a URL da instância (self-hosted), com validação. |
+| Servidor | Sem tela de servidor para o usuário. A URL da instância é definida no build pelo desenvolvedor (`EXPO_PUBLIC_API_URL`). |
 | Autenticação | Login, cadastro, logout, lista/revogação de sessões. |
 | Catálogo | Home, ranking, busca com filtros, detalhe da série, lista de capítulos. |
 | Leitura | Leitor vertical (webtoon/mangá) e paginado, progresso, preload, prefs de leitura. |
@@ -65,7 +65,7 @@ App Android focado em **leitura**, consumindo a API REST existente (contrato em 
 **Regras no cliente (app):**
 - Token em `expo-secure-store` (`WHEN_UNLOCKED`), nunca em SQLite/AsyncStorage, nunca em logs.
 - `allowBackup="false"` no manifest, para o backup do Android não extrair dados da sessão.
-- `usesCleartextTraffic=false` em produção; a tela de servidor rejeita `http://`, exceto opt-in explícito (dev/LAN) com aviso claro.
+- `usesCleartextTraffic=false` em produção; `http://` só em desenvolvimento/LAN, definido no build (`.env` local), nunca digitado pelo usuário.
 - Em `401`: limpar token, voltar ao login.
 
 **Testes de segurança obrigatórios (backend):**
@@ -137,7 +137,7 @@ GET /chapters/{id}/pages?w=1080
 
 **Capas e miniaturas:** `Series.cover_url` e `SearchSeriesResult.cover_url` já vêm prontos. Já `FollowItem` e o histórico trazem só `cover_storage_key`. **Decisão (implementada): NÃO pedir `cover_url` no backend para esses itens.** O app reconstrói a URL da capa app-side a partir da `cover_storage_key` (`src/lib/images.ts`):
 
-- `coverUrl(key)` monta `{imgproxy}/insecure/plain/s3://mangashelf/{key}`, com base em `EXPO_PUBLIC_IMGPROXY_URL` ou, em falta, `{protocolo}//{hostname}:8081` da URL do servidor salva.
+- `coverUrl(key)` monta `{imgproxy}/insecure/plain/s3://mangashelf/{key}`, com base em `EXPO_PUBLIC_IMGPROXY_URL` ou, em falta, `{protocolo}//{hostname}:8081` da URL da API definida no build.
 - `resolveCoverUrl(url, key)` prefere a `storage_key` (a `cover_url` vinda do servidor pode trazer `localhost` embutido, inválido no aparelho). Se só houver `cover_url` com o marcador `/insecure/plain/s3://mangashelf/`, extrai a chave e reconstrói.
 
 Não há como o app assinar URLs de imgproxy (a assinatura não pode ficar no APK); o backend assina as URLs de páginas (`/chapters/{id}/pages`) e o app as trata como opacas.
@@ -273,10 +273,10 @@ Navegação em 4 abas (Home, Busca, Biblioteca, Perfil) em vez de 6 telas soltas
 
 ## 8. Servidor, autenticação e sessão
 
-**Servidor configurável (instância self-hosted):**
-- Primeira abertura: tela "Endereço do servidor". O app valida chamando `GET /public/settings` (público) e checando o formato da resposta; só então mostra login/cadastro.
-- URL salva localmente; **o token fica associado a essa URL**. Trocar de servidor limpa a sessão e os downloads da instância anterior (ou os separa por instância).
-- Exigir `https://` (opt-in explícito e com aviso para `http://` em LAN/dev).
+**Servidor definido no build (um build por site/CMS):**
+- O usuário **não** informa servidor no app. Não há tela "Endereço do servidor" nem URL salva/editável.
+- O desenvolvedor define `EXPO_PUBLIC_API_URL` (e, opcionalmente, `EXPO_PUBLIC_IMGPROXY_URL`) no `.env` local (dev/Expo Go) ou no ambiente do build EAS de cada site. O cliente (`src/lib/api/client.ts`) usa somente essa URL; `useApiMode()` também deriva dela.
+- Produção exige `https://`; `http://` fica restrito a dev/LAN pelo build.
 - Enviar `X-App-Version` e `X-Client: mobile` em todas as requisições (telemetria e compatibilidade, **não** segurança).
 
 **Sessão:**
@@ -351,7 +351,7 @@ openapi-fetch  (dev: openapi-typescript)
 | Semana | Entrega |
 |--------|---------|
 | 0 (backend) ✅ | Concluída: auth mobile (`/auth/mobile/*`, `client_type`, middleware, testes de segurança), `w`/`format=webp` em `/chapters/{id}/pages` com URLs assinadas do imgproxy (presets, ONLY_PRESETS, ETag/cache), paginação por cursor em `/chapters`, `/favorites`, `/me/notifications`, schema atualizado no `api-spec.yaml` e tipos regenerados |
-| 1 ✅ | Projeto Expo em `apps/mobile` (SDK ~58, blank-typescript), tipos gerados do OpenAPI, tela de servidor, auth mobile (login/cadastro/logout/sessões), abas, home composta (ranking, busca, atualizações, histórico, seguindo), leitor vertical/paginado com `?page=` |
+| 1 ✅ | Projeto Expo em `apps/mobile` (SDK ~58, blank-typescript), tipos gerados do OpenAPI, auth mobile (login/cadastro/logout/sessões), abas, home composta (ranking, busca, atualizações, histórico, seguindo), leitor vertical/paginado com `?page=` |
 | 2 ✅ | Detalhe da série, lista de capítulos paginada, favoritos/seguir otimistas, progresso de leitura local+API, downloads offline (expo-file-system + SQLite, concorrência 3), seção Baixados na biblioteca |
 | 3 | Notificações in-app, status VIP e bloqueio de conteúdo, tela de dispositivos/sessões |
 | 4 | Otimização, testes em aparelho fraco (adb/Android SDK ainda não configurados), Sentry, build AAB/APK (EAS), ajustes de UX |
@@ -389,7 +389,7 @@ Em aberto:
 3. Definir tempos de expiração do token mobile (sugestão: 30 dias de inatividade, 90 absolutos).
 4. Definir os presets do imgproxy (sugestão `w720`/`w1080`/`w1440`), onde fica o cache (por instância) e se capítulos VIP terão URL com expiração.
 5. Tolerância offline para VIP expirado (sugestão: 72 h).
-6. Multi-servidor no app (várias instâncias ao mesmo tempo) ou uma instância por vez na v1? Sugestão: uma por vez.
+6. Multi-servidor no app? **Resolvido:** não. Um build por site; URL definida no build pelo desenvolvedor.
 
 ## 17. Próximos passos imediatos
 
@@ -416,7 +416,7 @@ Em aberto:
 **Mobile (`apps/mobile/`, commitado, `51eb932` HEAD):**
 - Expo SDK ~58.1.2, React Native 0.88.2, TypeScript ~6.0.3, Hermes, Nova Arquitetura.
 - `npx expo lint`, `npx tsc --noEmit`, `npx expo-doctor` (20/20), `npx expo export --platform android` — todos OK.
-- Telas: home (ranking, busca, atualizações, histórico, seguindo), ranking, search, library (favoritos/seguindo/baixados), profile, series/[slug], read/[slug]/[number] (vertical/paginado, `?page=`, offline via SQLite), notifications, history, downloads/[slug], (auth)/login, (auth)/register, server.
+- Telas: home (ranking, busca, atualizações, histórico, seguindo), ranking, search, library (favoritos/seguindo/baixados), profile, series/[slug], read/[slug]/[number] (vertical/paginado, `?page=`, offline via SQLite), notifications, history, downloads/[slug], (auth)/login, (auth)/register. (Sem tela de servidor: URL vem do build.)
 - Auth mobile: login/cadastro com SecureStore, interceptor 401, `X-Client: mobile`, `X-App-Version`, Bearer.
 - `coverUrl`/`resolveCoverUrl` reconstrói capas app-side da `cover_storage_key` (sem `cover_url` do backend).
 - Downloads offline: `expo-file-system` (API nova `File`/`Directory`/`Paths`), concorrência 3, `expo-sqlite` metadados, seção Baixados.
@@ -425,12 +425,12 @@ Em aberto:
 
 ### O que ainda falta (v1)
 
-- **Testes em aparelho real/emulador:** não há `adb`, Android SDK nem emulador configurados. Comportamento paginado/offline/SQLite após reiniciar o app não foi testado em dispositivo.
+- **Testes em aparelho:** validação em curso via **Expo Go** no celular do desenvolvedor (Metro na LAN). Development build/EAS ainda pendente; comportamento paginado/offline/SQLite após reiniciar o app precisa ser conferido em aparelho.
 - **Build Android:** `eas build --profile development` ou `npx expo run:android` ainda não executado; APK/AAB não gerado.
 - **Notificações in-app:** telas existem, mas polling de `/me/notifications` ao voltar ao foreground precisa ser aprimorado.
 - **Status VIP/bloqueio:** `GET /vip/me` preparado no cliente; cadeado de capítulo VIP não implementado na UI.
 - **Sessões/dispositivos:** tela de listagem/revogação de sessões (`/auth/sessions`) preparada no cliente, sem UI dedicada.
-- **Multi-servidor:** uma instância por vez na v1 (definido no plano).
+- **Servidor:** sem tela de servidor para o usuário. URL da API (e do imgproxy) definida no build (`EXPO_PUBLIC_API_URL`); um build por site/CMS. Sem URL no build, modo demonstração (mock) só para dev.
 - **`/v1` e `X-App-Version`:** cliente envia `X-App-Version`, mas sem prefixo `/v1` na URL.
 
 ### Decisões já tomadas (relevantes para retomada)
@@ -440,6 +440,7 @@ Em aberto:
 - Paginação cursor: opt-in, backward-compatível com legacy.
 - Auth mobile: Bearer separado da sessão cookie web; `msm_` prefixo; 401 se Origin + Bearer (navegador).
 - Imgproxy: URLs assinadas pelo backend; app trata `url` como opaca; `w` snap para presets; `format=webp` apenas.
+- Servidor: **um build por site/CMS**. A URL da API é definida pelo desenvolvedor no build (`EXPO_PUBLIC_API_URL`); o usuário nunca digita IP/URL no app.
 
 ---
 

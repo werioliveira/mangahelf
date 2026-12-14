@@ -58,8 +58,7 @@ export default function RankingScreen() {
       {apiMode && apiFailed ? (
         <View style={styles.statusWrap}>
           <Text style={styles.statusText}>
-            Não foi possível carregar o ranking do servidor. Confira o endereço da instância e a
-            rede.
+            Não foi possível carregar o ranking. Confira sua conexão e tente novamente.
           </Text>
           <Pressable
             style={styles.retryButton}

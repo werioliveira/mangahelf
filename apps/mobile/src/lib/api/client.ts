@@ -1,7 +1,7 @@
 import createClient from 'openapi-fetch';
 import Constants from 'expo-constants';
 import type { paths } from './schema';
-import { clearToken, getSavedServerUrl, getToken, saveServerUrl } from '../auth';
+import { clearToken, getToken } from '../auth';
 import { API_URL } from '../config';
 
 type ApiClient = ReturnType<typeof createClient<paths>>;
@@ -13,9 +13,10 @@ export function onUnauthorized(handler: () => void): void {
   unauthorizedHandler = handler;
 }
 
+// A base vem somente do build (EXPO_PUBLIC_API_URL). Nada de URL salva/editável
+// pelo usuário: um build = uma instância.
 export async function getApiBaseUrl(): Promise<string> {
-  const saved = await getSavedServerUrl();
-  return saved ?? API_URL;
+  return API_URL;
 }
 
 export async function getApiClient(): Promise<ApiClient> {
@@ -26,7 +27,9 @@ export async function getApiClient(): Promise<ApiClient> {
       client.use({
         async onRequest({ request }) {
           const token = await getToken();
-          if (token) {
+          // Só tokens mobile reais (prefixo msm_) vão no header. Um token de
+          // mock antigo/sujo faria até endpoints públicos responderem 401.
+          if (token?.startsWith('msm_')) {
             request.headers.set('Authorization', `Bearer ${token}`);
           }
           request.headers.set('X-Client', 'mobile');
@@ -45,9 +48,4 @@ export async function getApiClient(): Promise<ApiClient> {
     })();
   }
   return clientPromise;
-}
-
-export async function setApiServerUrl(url: string): Promise<void> {
-  await saveServerUrl(url);
-  clientPromise = null;
 }

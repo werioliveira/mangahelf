@@ -10,7 +10,6 @@ import { colors, radius, spacing } from '@/lib/theme';
 export default function ProfileScreen() {
   const user = useLibraryStore((state) => state.user);
   const logout = useLibraryStore((state) => state.logout);
-  const serverUrl = useLibraryStore((state) => state.serverUrl);
   const apiMode = useApiMode();
 
   const initials = user ? user.email.slice(0, 2).toUpperCase() : '?';
@@ -52,12 +51,6 @@ export default function ProfileScreen() {
       onPress: () => router.push('/library'),
     },
     { icon: 'options-outline', label: 'Preferências de leitura', hint: '', onPress: () => {} },
-    {
-      icon: 'globe-outline',
-      label: 'Endereço do servidor',
-      hint: serverUrl ?? 'Não definido',
-      onPress: () => router.push('/(auth)/server'),
-    },
     { icon: 'phone-portrait-outline', label: 'Dispositivos conectados', hint: '', onPress: () => {} },
   ];
 
@@ -135,7 +128,7 @@ export default function ProfileScreen() {
 
       {!apiMode ? (
         <Text style={styles.footerNote}>
-          Modo mock: configure o endereço do servidor para usar a API real da sua instância.
+          Modo demonstração: build sem instância definida (URL da API é definida no build).
         </Text>
       ) : null}
     </ScrollView>

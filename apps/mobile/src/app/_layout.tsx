@@ -27,7 +27,6 @@ export default function RootLayout() {
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="series/[slug]" options={{ title: 'Série' }} />
         <Stack.Screen name="read/[slug]/[number]" options={{ headerShown: false }} />
-        <Stack.Screen name="(auth)/server" options={{ headerShown: false }} />
         <Stack.Screen name="(auth)/login" options={{ headerShown: false }} />
         <Stack.Screen name="(auth)/register" options={{ headerShown: false }} />
         <Stack.Screen name="notifications" options={{ title: 'Notificações' }} />
