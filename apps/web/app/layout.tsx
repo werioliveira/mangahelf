@@ -3,6 +3,7 @@ import { Inter, Space_Grotesk } from "next/font/google";
 import { MotionConfig } from "motion/react";
 import "./globals.css";
 import ClientLayout from "./client-layout";
+import ThemeVars from "./theme-vars";
 import { PublicSettingsProvider } from "./public-settings-provider";
 
 const inter = Inter({
@@ -28,6 +29,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="pt-BR" className={`dark ${inter.variable} ${spaceGrotesk.variable}`}>
       <body className="min-h-screen bg-background">
+        <ThemeVars />
         <MotionConfig reducedMotion="user">
           <PublicSettingsProvider>
             <ClientLayout>{children}</ClientLayout>

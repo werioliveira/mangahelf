@@ -157,6 +157,19 @@ export async function isMaintenanceMode(): Promise<boolean> {
   }
 }
 
+// Busca as configuracoes publicas no servidor (SSR). Usado para injetar
+// as variaveis de cor do tema no HTML inicial e evitar flash de cor.
+export async function getPublicSettingsServer(): Promise<Array<{ key: string; value: unknown }>> {
+  try {
+    const res = await fetchAuthServer("/public/settings");
+    if (!res.ok) return [];
+    const data = (await res.json()) as { settings?: Array<{ key: string; value: unknown }> };
+    return data.settings ?? [];
+  } catch {
+    return [];
+  }
+}
+
 export type HomeSection = { key: string; enabled: boolean };
 
 const DEFAULT_HOME_SECTIONS: HomeSection[] = [
