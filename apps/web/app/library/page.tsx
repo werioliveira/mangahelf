@@ -5,6 +5,9 @@ import { Search } from "lucide-react";
 import { useSearchSeries, useFilters, useIncludeAdult } from "@/lib/api";
 import { CoverCard } from "@/components/CoverCard";
 import { SearchFiltersButton, SearchFiltersPanel } from "@/components/SearchFilters";
+import { Pagination } from "@/components/Pagination";
+
+const RESULTS_PER_PAGE = 20;
 
 const ALLOWED_TYPES = ["Manga", "Manhwa", "Manhua"] as const;
 type SeriesType = (typeof ALLOWED_TYPES)[number];
@@ -42,6 +45,7 @@ export default function LibraryPage() {
   const [genreSlugs, setGenreSlugsState] = useState("");
   const { includeAdult, setIncludeAdult: setIncludeAdultState } = useIncludeAdult();
   const [showFilters, setShowFilters] = useState(false);
+  const [currentPage, setCurrentPage] = useState(1);
 
   // Filtros dinâmicos vindos do banco (com fallback estático no componente)
   const { data: filtersData } = useFilters();
@@ -58,9 +62,14 @@ export default function LibraryPage() {
   // Debounce da query de busca (300ms)
   const debouncedQuery = useDebounce(query, 300);
 
+  // Reset page when filters/query change
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [debouncedQuery, genreSlugs, type, status, access, sort, tag, includeAdult]);
+
   const { data, isLoading, error } = useSearchSeries(
     debouncedQuery,
-    20,
+    RESULTS_PER_PAGE,
     false, // publicOnly=false: mostra todo conteúdo publicado (filtro de acesso decide)
     "", // genre (demography) — não usado pelo filtro de gêneros
     type,
@@ -72,10 +81,12 @@ export default function LibraryPage() {
     contentGenre || undefined, // content genre (series.genre, legado)
     genreSlugs, // gêneros (nova tabela series_genres -> genres)
     includeAdult, // conteúdo +18
+    (currentPage - 1) * RESULTS_PER_PAGE, // offset da página atual
   );
 
   const results = data?.results ?? [];
   const total = data?.total ?? 0;
+  const totalPages = Math.max(1, Math.ceil(total / RESULTS_PER_PAGE));
 
   const hasActiveFilters = Boolean(genreSlugs || type || status || access || sort !== "relevance" || tag);
   const hasQuery = debouncedQuery.trim() !== "";
@@ -195,6 +206,17 @@ export default function LibraryPage() {
                     />
                   ))}
                 </div>
+              )}
+
+              {totalPages > 1 && (
+                <Pagination
+                  currentPage={currentPage}
+                  totalPages={totalPages}
+                  onPageChange={(page) => {
+                    setCurrentPage(page);
+                    window.scrollTo({ top: 0, behavior: "smooth" });
+                  }}
+                />
               )}
             </>
           )}

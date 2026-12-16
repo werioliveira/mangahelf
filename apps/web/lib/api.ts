@@ -173,7 +173,8 @@ export function useSearchSeries(
   tag = "",
   contentGenre = "",
   genreSlugs = "",
-  includeAdult = false
+  includeAdult = false,
+  offset = 0
 ) {
   const params = new URLSearchParams();
   if (query) params.set("q", query);
@@ -189,6 +190,7 @@ export function useSearchSeries(
   if (cursor) params.set("cursor", cursor);
   if (tag) params.set("tag", tag);
   if (includeAdult) params.set("include_adult", "true");
+  if (offset > 0) params.set("offset", String(offset));
 
   // Sempre buscar (mesmo sem query/filtros) para mostrar todos os mangás na biblioteca
   const key = `/search?${params}`;

@@ -1,10 +1,11 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
 import { Search, SlidersHorizontal } from "lucide-react";
 import { useSearchSeries, useFilters, useIncludeAdult } from "@/lib/api";
 import { SearchFiltersButton, SearchFiltersPanel } from "@/components/SearchFilters";
+import { Pagination } from "@/components/Pagination";
 
 // Hook para debounce do search
 function useDebounce<T>(value: T, delay: number): T {
@@ -23,6 +24,8 @@ function useDebounce<T>(value: T, delay: number): T {
   return debouncedValue;
 }
 
+const RESULTS_PER_PAGE = 20;
+
 export default function SearchPage() {
   const [query, setQuery] = useState("");
   const [genre, setGenreState] = useState("");
@@ -32,6 +35,7 @@ export default function SearchPage() {
   const [sort, setSortState] = useState("relevance");
   const [tag, setTagState] = useState("");
   const [contentGenre, setContentGenreState] = useState("");
+  const [currentPage, setCurrentPage] = useState(1);
   const { includeAdult, setIncludeAdult: setIncludeAdultState } = useIncludeAdult();
   const [showFilters, setShowFilters] = useState(false);
 
@@ -49,20 +53,26 @@ export default function SearchPage() {
   // Debounce da query de busca (300ms)
   const debouncedQuery = useDebounce(query, 300);
 
+  // Reset page when filters/query change
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [debouncedQuery, genre, type, status, access, sort, tag, contentGenre, includeAdult]);
+
   const { data, isLoading, error } = useSearchSeries(
     debouncedQuery,
-    20,
+    RESULTS_PER_PAGE,
     true,
     "", // genre (demography) — não usado pelo filtro de tags de conteúdo
     type,
     status,
     access,
     sort,
-    "", // cursor
+    "", // cursor - não usado para paginação por páginas
     tag || undefined, // tag de conteúdo (slug) enviado pelo parâmetro 'tag'
     contentGenre || undefined, // content genre (series.genre)
     undefined, // genre_slugs (não usado na busca)
     includeAdult, // conteúdo +18
+    (currentPage - 1) * RESULTS_PER_PAGE, // offset da página atual
   );
 
   useEffect(() => {
@@ -71,6 +81,8 @@ export default function SearchPage() {
 
   const results = data?.results ?? [];
   const total = data?.total ?? 0;
+  const offset = data?.offset ?? 0;
+  const totalPages = Math.max(1, Math.ceil(total / RESULTS_PER_PAGE));
 
   const hasActiveFilters = Boolean(contentGenre || type || status || access || sort !== "relevance" || tag);
   const hasQuery = debouncedQuery.trim() !== "";
@@ -236,6 +248,17 @@ export default function SearchPage() {
                   </div>
                 ))}
               </div>
+            )}
+
+            {totalPages > 1 && (
+              <Pagination
+                currentPage={currentPage}
+                totalPages={totalPages}
+                onPageChange={(page) => {
+                  setCurrentPage(page);
+                  window.scrollTo({ top: 0, behavior: "smooth" });
+                }}
+              />
             )}
           </>
         )}
