@@ -31,6 +31,11 @@ services:
       IMGPROXY_LOCAL_FILESYSTEM_ROOT: /data
       IMGPROXY_USE_ETAG: "true"
       IMGPROXY_SEND_CORS_HEADER: "true"
+      IMGPROXY_USE_S3: "true"
+      AWS_ACCESS_KEY_ID: mangashelf
+      AWS_SECRET_ACCESS_KEY: mangashelf123
+      AWS_REGION: us-east-1
+      IMGPROXY_S3_ENDPOINT: http://seaweed-s3:8333
     volumes: ["imgproxy_data:/data"]
 
   # Storage S3-compatível (SeaweedFS). Em produção use R2, B2, Garage ou SeaweedFS.
@@ -39,8 +44,8 @@ services:
     image: chrislusf/seaweedfs:latest
     profiles: ["s3"]
     command: >-
-      master -ip=0.0.0.0 -ip.bind=0.0.0.0 -port=9333
-      -volumeSizeLimitMB=256 -defaultReplication=001
+      master -ip=seaweed-master -ip.bind=0.0.0.0 -port=9333
+      -volumeSizeLimitMB=256 -defaultReplication=000
     ports: ["9333:9333"]
     volumes: ["seaweed_master:/data"]
     healthcheck:
@@ -54,7 +59,7 @@ services:
     image: chrislusf/seaweedfs:latest
     profiles: ["s3"]
     command: >-
-      volume -ip=0.0.0.0 -ip.bind=0.0.0.0 -port=8080
+      volume -ip=seaweed-volume -ip.bind=0.0.0.0 -port=8080
       -mserver=seaweed-master:9333 -dir=/data -max=8
     volumes: ["seaweed_volume:/data"]
     depends_on:
@@ -71,7 +76,7 @@ services:
     image: chrislusf/seaweedfs:latest
     profiles: ["s3"]
     command: >-
-      filer -ip=0.0.0.0 -ip.bind=0.0.0.0 -port=8888 -master=seaweed-master:9333
+      filer -ip=seaweed-filer -ip.bind=0.0.0.0 -port=8888 -master=seaweed-master:9333
      
     ports: ["8888:8888"]
     volumes: ["seaweed_filer:/data"]
@@ -91,7 +96,7 @@ services:
     image: chrislusf/seaweedfs:latest
     profiles: ["s3"]
     command: >-
-      s3 -ip=0.0.0.0 -ip.bind=0.0.0.0 -port=8333
+      s3 -ip=seaweed-s3 -ip.bind=0.0.0.0 -port=8333
       -filer=seaweed-filer:8888
       -allowedOrigins=http://localhost:3000,http://localhost:8080
     environment:
