@@ -1,12 +1,12 @@
 import { memo } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import type { MockChapter } from '@/lib/mock';
+import type { Chapter } from '@/lib/types';
 import { formatDate } from '@/lib/format';
 import { colors, radius, spacing } from '@/lib/theme';
 
 interface ChapterRowProps {
-  chapter: MockChapter;
+  chapter: Chapter;
   read: boolean;
   downloaded?: boolean;
   downloading?: boolean;

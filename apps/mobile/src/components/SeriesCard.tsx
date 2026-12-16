@@ -2,11 +2,11 @@ import { memo } from 'react';
 import { Pressable, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
-import type { MockSeries } from '@/lib/mock';
+import type { Series } from '@/lib/types';
 import { colors, radius, spacing } from '@/lib/theme';
 
 interface SeriesCardProps {
-  series: MockSeries;
+  series: Series;
   width?: number;
   style?: ViewStyle;
 }

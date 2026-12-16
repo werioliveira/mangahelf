@@ -3,10 +3,8 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { CONTINUE_READING, seriesBySlug } from '@/lib/mock';
 import { timeAgo } from '@/lib/format';
 import { useLibraryStore } from '@/lib/store';
-import { useApiMode } from '@/lib/useApiMode';
 import {
   clearReadingHistory as apiClearHistory,
   deleteReadingHistorySeries,
@@ -29,15 +27,13 @@ interface HistoryItem {
 }
 
 export default function HistoryScreen() {
-  const apiMode = useApiMode();
   const user = useLibraryStore((state) => state.user);
-  const progress = useLibraryStore((state) => state.progress);
   const removeProgress = useLibraryStore((state) => state.removeProgress);
   const clearHistory = useLibraryStore((state) => state.clearHistory);
   const [apiHistory, setApiHistory] = useState<ApiHistoryEntry[] | null>(null);
 
   useEffect(() => {
-    if (!apiMode || !user) {
+    if (!user) {
       return;
     }
     let cancelled = false;
@@ -55,55 +51,30 @@ export default function HistoryScreen() {
     return () => {
       cancelled = true;
     };
-  }, [apiMode, user]);
+  }, [user]);
 
   const items = useMemo<HistoryItem[]>(() => {
-    if (apiMode && user && apiHistory) {
-      return apiHistory.map((entry) => ({
-        slug: entry.slug,
-        title: entry.title,
-        coverUrl: entry.coverUrl,
-        chapter: entry.chapter,
-        page: entry.page,
-        pageCount: entry.pageCount,
-        updatedAt: entry.updatedAt ? Date.parse(entry.updatedAt) : undefined,
-        fromStore: true,
-        seriesId: entry.seriesId,
-      }));
+    if (!user || !apiHistory) {
+      return [];
     }
-    const merged = new Map<string, HistoryItem>();
-    for (const item of CONTINUE_READING) {
-      const series = seriesBySlug(item.slug);
-      merged.set(item.slug, {
-        ...item,
-        title: series?.title ?? item.slug,
-        coverUrl: series?.coverUrl ?? '',
-        fromStore: false,
-      });
-    }
-    for (const [slug, value] of Object.entries(progress)) {
-      const series = seriesBySlug(slug);
-      merged.set(slug, {
-        slug,
-        title: series?.title ?? slug,
-        coverUrl: series?.coverUrl ?? '',
-        chapter: value.chapter,
-        page: value.page,
-        pageCount: value.pageCount,
-        updatedAt: value.updatedAt,
-        fromStore: true,
-      });
-    }
-    return [...merged.values()].sort(
-      (a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0),
-    );
-  }, [apiMode, apiHistory, progress, user]);
+    return apiHistory.map((entry) => ({
+      slug: entry.slug,
+      title: entry.title,
+      coverUrl: entry.coverUrl,
+      chapter: entry.chapter,
+      page: entry.page,
+      pageCount: entry.pageCount,
+      updatedAt: entry.updatedAt ? Date.parse(entry.updatedAt) : undefined,
+      fromStore: true,
+      seriesId: entry.seriesId,
+    }));
+  }, [apiHistory, user]);
 
   const hasDeletable = items.some((item) => item.fromStore);
 
   function handleRemove(item: HistoryItem) {
     removeProgress(item.slug);
-    if (apiMode && user) {
+    if (user) {
       setApiHistory((current) =>
         current ? current.filter((entry) => entry.slug !== item.slug) : current,
       );
@@ -115,7 +86,7 @@ export default function HistoryScreen() {
 
   function handleClearAll() {
     clearHistory();
-    if (apiMode && user) {
+    if (user) {
       setApiHistory([]);
       void apiClearHistory().catch(() => {});
     }

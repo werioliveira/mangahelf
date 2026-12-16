@@ -48,3 +48,41 @@ export function coverUrl(storageKey: string | null | undefined): string {
   }
   return `${base.replace(/\/+$/, '')}/insecure/plain/s3://mangashelf/${storageKey}`;
 }
+
+// Resolve a URL de uma página do capítulo. URLs assinadas do imgproxy são
+// opacas e ficam como estão. As URLs do proxy `/api/pages` podem vir relativas
+// ou com `localhost` embutido (default do backend em dev): nesses casos troca
+// só a origem pela URL da API definida no build, preservando path e query.
+// `/api/pages` é público, então leitor e downloads não precisam de Bearer aqui.
+export function resolvePageUrl(
+  absoluteUrl: string | null | undefined,
+  storageKey: string | null | undefined,
+): string {
+  if (!API_URL) {
+    return absoluteUrl ?? '';
+  }
+  if (absoluteUrl?.includes('/insecure/plain/s3://')) {
+    return absoluteUrl;
+  }
+  const raw = absoluteUrl ?? '';
+  if (raw.includes('/api/pages')) {
+    try {
+      const parsed = new URL(raw, API_URL);
+      const isAbsolute = /^https?:\/\//i.test(raw);
+      const isLocalHost = ['localhost', '127.0.0.1', '::1'].includes(parsed.hostname);
+      if (!isAbsolute || isLocalHost) {
+        return `${API_URL}${parsed.pathname}${parsed.search}`;
+      }
+      return raw;
+    } catch {
+      return raw;
+    }
+  }
+  if (raw) {
+    return raw;
+  }
+  if (storageKey) {
+    return `${API_URL}/api/pages?key=${encodeURIComponent(storageKey)}&variant=full`;
+  }
+  return '';
+}

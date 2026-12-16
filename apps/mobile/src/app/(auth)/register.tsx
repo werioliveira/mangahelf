@@ -12,8 +12,6 @@ import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLibraryStore } from '@/lib/store';
-import { setToken } from '@/lib/auth';
-import { useApiMode } from '@/lib/useApiMode';
 import { mobileRegister } from '@/lib/api/services';
 import { colors, radius, spacing } from '@/lib/theme';
 
@@ -39,7 +37,6 @@ function LabeledInput({
 export default function RegisterScreen() {
   const insets = useSafeAreaInsets();
   const login = useLibraryStore((state) => state.login);
-  const apiMode = useApiMode();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -73,21 +70,16 @@ export default function RegisterScreen() {
     }
     const cleanEmail = email.trim().toLowerCase();
     setFormError(null);
-    if (apiMode) {
-      setSubmitting(true);
-      try {
-        const res = await mobileRegister(cleanEmail, password);
-        login(res.email ?? cleanEmail);
-      } catch {
-        setFormError('Não foi possível criar a conta. O e-mail pode já estar cadastrado.');
-        setSubmitting(false);
-        return;
-      }
+    setSubmitting(true);
+    try {
+      const res = await mobileRegister(cleanEmail, password);
+      login(res.email ?? cleanEmail);
+    } catch {
+      setFormError('Não foi possível criar a conta. O e-mail pode já estar cadastrado.');
       setSubmitting(false);
-    } else {
-      login(cleanEmail);
-      void setToken('mock-token');
+      return;
     }
+    setSubmitting(false);
     if (router.canGoBack()) {
       router.back();
     } else {
@@ -165,12 +157,6 @@ export default function RegisterScreen() {
           <Text style={styles.linkText}>Entrar</Text>
         </Pressable>
       </View>
-
-      {!apiMode ? (
-        <Text style={styles.footnote}>
-          Modo demonstração: build sem instância definida (a URL da API é definida no build).
-        </Text>
-      ) : null}
     </ScrollView>
   );
 }
@@ -268,12 +254,5 @@ const styles = StyleSheet.create({
   linkTextMuted: {
     color: colors.textMuted,
     fontSize: 14,
-  },
-  footnote: {
-    color: colors.textMuted,
-    fontSize: 12,
-    lineHeight: 17,
-    textAlign: 'center',
-    marginTop: spacing.xl,
   },
 });

@@ -1,8 +1,8 @@
 import { Directory, File, Paths } from 'expo-file-system';
-import { pagesOf } from './mock';
 
 export interface DownloadedChapterMeta {
   slug: string;
+  seriesTitle?: string;
   chapter: number;
   pageCount: number;
   totalBytes: number;
@@ -40,6 +40,7 @@ async function downloadPages(
   chapter: number,
   pages: { number: number; url: string }[],
   onProgress?: (done: number, total: number) => void,
+  seriesTitle?: string,
 ): Promise<DownloadedChapterMeta> {
   const directory = chapterDirectory(slug, chapter);
   if (!directory.exists) {
@@ -68,6 +69,7 @@ async function downloadPages(
 
   return {
     slug,
+    seriesTitle,
     chapter,
     pageCount: pages.length,
     totalBytes,
@@ -75,24 +77,16 @@ async function downloadPages(
   };
 }
 
-export async function downloadChapter(
-  slug: string,
-  chapter: number,
-  pageCount: number,
-  onProgress?: (done: number, total: number) => void,
-): Promise<DownloadedChapterMeta> {
-  return downloadPages(slug, chapter, pagesOf(slug, chapter, pageCount), onProgress);
-}
-
 // Baixa um capítulo a partir das URLs reais das páginas (API).
 export async function downloadChapterFromUrls(
   slug: string,
   chapter: number,
-  urls: string[],
+  pages: { number: number; url: string }[],
   onProgress?: (done: number, total: number) => void,
+  seriesTitle?: string,
 ): Promise<DownloadedChapterMeta> {
-  const pages = urls.map((url, index) => ({ number: index + 1, url }));
-  return downloadPages(slug, chapter, pages, onProgress);
+  const sortedPages = [...pages].sort((a, b) => a.number - b.number);
+  return downloadPages(slug, chapter, sortedPages, onProgress, seriesTitle);
 }
 
 export function deleteDownloadedChapter(slug: string, chapter: number): void {

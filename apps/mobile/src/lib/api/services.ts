@@ -3,14 +3,14 @@ import { getApiBaseUrl, getApiClient } from './client';
 import { clearToken, setToken } from '../auth';
 import type {
   Access,
-  MockChapter,
-  MockNotification,
-  MockPage,
-  MockSeries,
+  AppNotification,
+  Chapter,
+  ChapterPage,
+  Series,
   SeriesStatus,
   SeriesType,
-} from '../mock';
-import { coverUrl, resolveCoverUrl } from '../images';
+} from '../types';
+import { coverUrl, resolveCoverUrl, resolvePageUrl } from '../images';
 
 type Schemas = components['schemas'];
 type ApiSeries = Schemas['Series'];
@@ -53,7 +53,7 @@ function toType(value: string | undefined): SeriesType {
     : 'other';
 }
 
-export function mapSeries(series: ApiSeries): MockSeries {
+export function mapSeries(series: ApiSeries): Series {
   const raw = series as ApiSeries & { cover_storage_key?: string };
   return {
     id: series.id ?? series.slug ?? '',
@@ -73,7 +73,7 @@ export function mapSeries(series: ApiSeries): MockSeries {
   };
 }
 
-export function mapSearchResult(result: ApiSearchResult): MockSeries {
+export function mapSearchResult(result: ApiSearchResult): Series {
   return {
     id: result.id ?? result.slug ?? '',
     slug: result.slug ?? '',
@@ -94,28 +94,31 @@ export function mapSearchResult(result: ApiSearchResult): MockSeries {
   };
 }
 
-export function mapChapter(chapter: ApiChapter, seriesSlug: string): MockChapter {
+export function mapChapter(chapter: ApiChapter, seriesSlug: string): Chapter {
   return {
     id: chapter.id ?? `${seriesSlug}-${chapter.number ?? 0}`,
     seriesSlug,
     number: chapter.number ?? 0,
     title: chapter.title ?? '',
-    pageCount: 0,
+    pageCount: chapter.page_count ?? 0,
     access: toAccess(chapter.access),
     isNew: Boolean(chapter.is_new),
     publishedAt: chapter.public_at ?? chapter.created_at ?? '',
   };
 }
 
-export function mapPages(pages: ApiPage[]): MockPage[] {
+export function mapPages(pages: ApiPage[]): ChapterPage[] {
   return pages
-    .filter((page) => Boolean(page.url))
-    .map((page, index) => ({
-      number: page.number ?? index + 1,
-      url: page.url ?? '',
-      width: page.width ?? 0,
-      height: page.height ?? 0,
-    }));
+    .map((page, index) => {
+      const storageKey = (page as { storage_key?: string }).storage_key;
+      return {
+        number: page.number ?? index + 1,
+        url: resolvePageUrl(page.url, storageKey),
+        width: page.width ?? 0,
+        height: page.height ?? 0,
+      };
+    })
+    .filter((page) => Boolean(page.url));
 }
 
 export async function fetchPublicSettings(): Promise<Schemas['Setting'][]> {
@@ -143,7 +146,7 @@ export async function checkServer(url: string): Promise<boolean> {
 export async function fetchRanking(
   period: 'daily' | 'weekly' | 'monthly' | 'all' = 'weekly',
   limit = 10,
-): Promise<MockSeries[]> {
+): Promise<Series[]> {
   const client = await getApiClient();
   const data = await unwrap(
     client.GET('/ranking', { params: { query: { period, limit } } }),
@@ -155,32 +158,73 @@ export async function fetchRanking(
 
 export interface SearchParams {
   q?: string;
-  type?: 'manga' | 'manhwa' | 'manhua';
+  type?: string;
   genre?: string;
   content_genre?: string;
-  status?: 'ongoing' | 'completed' | 'hiatus' | 'cancelled';
-  sort?: 'rating' | 'relevance' | 'views' | 'updated';
+  genre_slugs?: string;
+  status?: string;
+  access?: string;
+  sort?: string;
+  tag?: string;
+  include_adult?: boolean;
   cursor?: string;
   limit?: number;
+  offset?: number;
   public_only?: boolean;
+}
+
+export interface FilterOptionData {
+  value: string;
+  label: string;
+}
+
+export interface FiltersData {
+  genres: FilterOptionData[];
+  types: FilterOptionData[];
+  statuses: FilterOptionData[];
+  accesses: FilterOptionData[];
+  sortOptions: FilterOptionData[];
+}
+
+export async function fetchFilters(): Promise<FiltersData> {
+  const client = await getApiClient();
+  const data = await unwrap(client.GET('/filters'), 'GET /filters');
+  const payload = data as {
+    genres?: FilterOptionData[];
+    types?: FilterOptionData[];
+    statuses?: FilterOptionData[];
+    accesses?: FilterOptionData[];
+    sortOptions?: FilterOptionData[];
+  };
+  return {
+    genres: payload.genres ?? [],
+    types: payload.types ?? [],
+    statuses: payload.statuses ?? [],
+    accesses: payload.accesses ?? [],
+    sortOptions: payload.sortOptions ?? [],
+  };
 }
 
 export async function searchSeries(
   params: SearchParams,
-): Promise<{ results: MockSeries[]; nextCursor?: string }> {
+): Promise<{ results: Series[]; nextCursor?: string; total: number }> {
   const client = await getApiClient();
   const data = await unwrap(
-    client.GET('/search', { params: { query: params } }),
+    // Valores dinâmicos de /filters (ex.: tipo "Manga" como está no banco)
+    // não seguem os enums literais do schema gerado.
+    client.GET('/search', { params: { query: params as never } }),
     'GET /search',
   );
-  const payload = data as { results?: ApiSearchResult[]; next_cursor?: string };
+  const payload = data as { results?: ApiSearchResult[]; next_cursor?: string; total?: number };
+  const results = (payload.results ?? []).map(mapSearchResult);
   return {
-    results: (payload.results ?? []).map(mapSearchResult),
+    results,
     nextCursor: payload.next_cursor,
+    total: payload.total ?? results.length,
   };
 }
 
-export async function fetchSeriesBySlug(slug: string): Promise<MockSeries> {
+export async function fetchSeriesBySlug(slug: string): Promise<Series> {
   const client = await getApiClient();
   const data = await unwrap(
     client.GET('/series/by-slug/{slug}', { params: { path: { slug } } }),
@@ -192,7 +236,7 @@ export async function fetchSeriesBySlug(slug: string): Promise<MockSeries> {
 export async function fetchChapters(
   seriesId: string,
   seriesSlug: string,
-): Promise<MockChapter[]> {
+): Promise<Chapter[]> {
   const client = await getApiClient();
   const all: ApiChapter[] = [];
   let cursor: string | undefined;
@@ -232,7 +276,7 @@ export interface ChapterPagesOptions {
 export async function fetchChapterPages(
   chapterId: string,
   options?: ChapterPagesOptions,
-): Promise<MockPage[]> {
+): Promise<ChapterPage[]> {
   const client = await getApiClient();
   const data = await unwrap(
     client.GET('/chapters/{id}/pages', {
@@ -249,24 +293,104 @@ export async function fetchChapterPages(
 }
 
 export interface SeriesUpdateData {
-  series: MockSeries;
-  chapters: MockChapter[];
+  series: Series;
+  chapters: Chapter[];
 }
 
-export async function fetchRecentUpdates(limit = 12): Promise<SeriesUpdateData[]> {
-  const { results } = await searchSeries({ sort: 'updated', limit });
-  return Promise.all(
+export interface RecentUpdatesParams {
+  cursor?: string;
+  limit?: number;
+}
+
+export interface RecentUpdatesResult {
+  updates: SeriesUpdateData[];
+  nextCursor?: string;
+}
+
+export async function fetchRecentUpdates(
+  params: RecentUpdatesParams = {},
+): Promise<RecentUpdatesResult> {
+  const { cursor, limit = 12 } = params;
+  const { results, nextCursor } = await searchSeries({ sort: 'updated', limit, cursor });
+  const updates = await Promise.all(
     results.map(async (series) => ({
       series,
-      // Uma série sem capítulos acessíveis não deve derrubar a home inteira.
       chapters: await fetchChapters(series.id, series.slug)
         .then((chapters) => chapters.slice(0, 3))
         .catch(() => []),
     })),
   );
+  return { updates, nextCursor };
 }
 
-export async function fetchFavorites(): Promise<MockSeries[]> {
+export interface RecommendedSeriesData extends Series {
+  reason: string;
+  score: number;
+}
+
+export function mapRecommendedSeries(
+  raw: Schemas['RecommendedSeries'],
+): RecommendedSeriesData {
+  const genres = (raw.tags ?? [])
+    .filter((tag) => tag.category === 'genre')
+    .map((tag) => tag.label ?? tag.slug ?? '')
+    .filter(Boolean);
+  return {
+    id: raw.id ?? raw.slug ?? '',
+    slug: raw.slug ?? '',
+    title: raw.title ?? 'Sem título',
+    author: '',
+    status: toStatus(raw.status),
+    type: toType(raw.type),
+    genres,
+    synopsis: raw.synopsis ?? '',
+    coverUrl: resolveCoverUrl(
+      raw.cover_url,
+      (raw as { cover_storage_key?: string }).cover_storage_key,
+    ),
+    access: toAccess(raw.access),
+    rating: raw.rating_avg ?? 0,
+    chapterCount: raw.chapter_count ?? 0,
+    updatedAt: '',
+    reason: raw.reason ?? '',
+    score: raw.score ?? 0,
+  };
+}
+
+export async function fetchRecommendationsForUser(
+  limit = 12,
+  cursor?: string,
+): Promise<{ items: RecommendedSeriesData[]; nextCursor?: string }> {
+  const client = await getApiClient();
+  const data = await unwrap(
+    client.GET('/me/recommendations', { params: { query: { limit, cursor } } }),
+    'GET /me/recommendations',
+  );
+  const payload = data as Schemas['RecommendationsResponse'];
+  return {
+    items: (payload.items ?? []).map(mapRecommendedSeries),
+    nextCursor: payload.next_cursor || undefined,
+  };
+}
+
+export async function fetchSimilarSeries(
+  seriesId: string,
+  limit = 12,
+  cursor?: string,
+): Promise<{ items: RecommendedSeriesData[]; nextCursor?: string }> {
+  const client = await getApiClient();
+  const data = await unwrap(
+    client.GET('/recommendations', { params: { query: { series_id: seriesId, limit, cursor } } }),
+    'GET /recommendations',
+  );
+  const payload = data as Schemas['RecommendationsResponse'];
+  return {
+    items: (payload.items ?? []).map(mapRecommendedSeries),
+    nextCursor: payload.next_cursor || undefined,
+  };
+}
+
+export async function fetchFavorites(): Promise<Series[]> {
   const client = await getApiClient();
   const data = await unwrap(client.GET('/favorites'), 'GET /favorites');
   const payload = data as ApiSeries[] | { items?: ApiSeries[]; favorites?: ApiSeries[] };
@@ -290,13 +414,14 @@ export async function removeFavorite(seriesId: string): Promise<void> {
   );
 }
 
-function mapFollowItem(raw: unknown): MockSeries {
+function mapFollowItem(raw: unknown): Series {
   const f = (raw ?? {}) as Record<string, unknown>;
   const id = String(f.seriesId ?? f.series_id ?? f.id ?? '');
   const slug = String(f.slug ?? f.series_slug ?? '');
   const coverRaw = String(
     f.coverStorageKey ?? f.cover_storage_key ?? f.cover_url ?? f.cover ?? '',
   );
+  // Backend may send full URL in coverStorageKey; resolveCoverUrl handles both.
   return {
     id,
     slug,
@@ -306,7 +431,7 @@ function mapFollowItem(raw: unknown): MockSeries {
     type: toType(typeof f.type === 'string' ? f.type : undefined),
     genres: [],
     synopsis: '',
-    coverUrl: coverUrl(coverRaw),
+    coverUrl: resolveCoverUrl(coverRaw, ''),
     coverStorageKey: coverRaw,
     access: 'public',
     rating: 0,
@@ -315,7 +440,7 @@ function mapFollowItem(raw: unknown): MockSeries {
   };
 }
 
-export async function fetchFollows(cursor?: string, limit = 10): Promise<MockSeries[]> {
+export async function fetchFollows(cursor?: string, limit = 10): Promise<Series[]> {
   const client = await getApiClient();
   const data = await unwrap(
     client.GET('/me/follows', { params: { query: { cursor, limit } } }),
@@ -342,7 +467,7 @@ export async function unfollowSeries(seriesId: string): Promise<void> {
   );
 }
 
-export function mapNotification(raw: Schemas['NotificationItem']): MockNotification {
+export function mapNotification(raw: Schemas['NotificationItem']): AppNotification {
   const n = raw as Schemas['NotificationItem'] & {
     series_slug?: string;
     chapter_number?: number;
@@ -364,7 +489,7 @@ export function mapNotification(raw: Schemas['NotificationItem']): MockNotificat
   };
 }
 
-export async function fetchNotifications(): Promise<MockNotification[]> {
+export async function fetchNotifications(): Promise<AppNotification[]> {
   const client = await getApiClient();
   const data = await unwrap(
     client.GET('/me/notifications', { params: { query: { limit: 50 } } }),
@@ -561,25 +686,4 @@ export async function mobileRegister(
   return mobileAuthRequest('/auth/mobile/register', { email, password });
 }
 
-export interface HomeData {
-  continueReading: Schemas['ReadingHistoryItem'][];
-  ranking: MockSeries[];
-  latest: MockSeries[];
-  following: MockSeries[];
-}
 
-export async function fetchHomeData(): Promise<HomeData> {
-  const [history, ranking, latest, following] = await Promise.allSettled([
-    fetchReadingHistory(undefined, 10),
-    fetchRanking('weekly', 20),
-    searchSeries({ sort: 'updated', limit: 20 }),
-    fetchFollows(undefined, 10),
-  ]);
-
-  return {
-    continueReading: history.status === 'fulfilled' ? history.value : [],
-    ranking: ranking.status === 'fulfilled' ? ranking.value : [],
-    latest: latest.status === 'fulfilled' ? latest.value.results : [],
-    following: following.status === 'fulfilled' ? following.value : [],
-  };
-}

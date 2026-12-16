@@ -9,13 +9,13 @@ import {
 } from 'react-native';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
-import { CONTINUE_READING, seriesBySlug, type MockSeries } from '@/lib/mock';
+import type { Series } from '@/lib/types';
 import { useLibraryStore } from '@/lib/store';
-import { useApiMode } from '@/lib/useApiMode';
 import {
   fetchFavorites,
   fetchFollows,
   fetchReadingHistory,
+  fetchSeriesBySlug,
   mapReadingHistoryItem,
   type ApiHistoryEntry,
 } from '@/lib/api/services';
@@ -23,29 +23,47 @@ import { formatBytes } from '@/lib/downloads';
 import { SeriesCard } from '@/components/SeriesCard';
 import { SectionHeader } from '@/components/SectionHeader';
 import { colors, radius, spacing } from '@/lib/theme';
+import { FadeInView, StaggeredList } from '@/hooks/useAnimations';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 export default function LibraryScreen() {
+  const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const cardWidth = Math.floor((width - spacing.lg * 2 - spacing.md * 2) / 3);
-  const apiMode = useApiMode();
   const user = useLibraryStore((state) => state.user);
 
-  const favorites = useLibraryStore((state) => state.favorites);
-  const following = useLibraryStore((state) => state.following);
-  const progress = useLibraryStore((state) => state.progress);
   const downloads = useLibraryStore((state) => state.downloads);
   const setFavorites = useLibraryStore((state) => state.setFavorites);
   const setFollowing = useLibraryStore((state) => state.setFollowing);
 
-  const [apiFavorites, setApiFavorites] = useState<MockSeries[] | null>(null);
-  const [apiFollowing, setApiFollowing] = useState<MockSeries[] | null>(null);
+  const [apiFavorites, setApiFavorites] = useState<Series[] | null>(null);
+  const [apiFollowing, setApiFollowing] = useState<Series[] | null>(null);
   const [apiHistory, setApiHistory] = useState<ApiHistoryEntry[] | null>(null);
+  const [downloadedSeries, setDownloadedSeries] = useState<Map<string, Series>>(new Map());
 
   useEffect(() => {
-    if (!apiMode || !user) {
+    if (!user) {
       return;
     }
     let cancelled = false;
+    // Fetch downloaded series covers
+    const downloadSlugs = [...new Set(Object.values(downloads).map((d) => d.slug))];
+    const fetchDownloaded = async () => {
+      const seriesMap = new Map<string, Series>();
+      for (const slug of downloadSlugs) {
+        try {
+          const series = await fetchSeriesBySlug(slug);
+          seriesMap.set(slug, series);
+        } catch {
+          // Ignore errors for individual series
+        }
+      }
+      if (!cancelled) {
+        setDownloadedSeries(seriesMap);
+      }
+    };
+    fetchDownloaded();
+
     Promise.allSettled([
       fetchFavorites(),
       fetchFollows(undefined, 50),
@@ -69,64 +87,35 @@ export default function LibraryScreen() {
     return () => {
       cancelled = true;
     };
-  }, [apiMode, user, setFavorites, setFollowing]);
+  }, [user, downloads, setFavorites, setFollowing]);
 
   const continueItems = useMemo(() => {
-    if (apiMode && user && apiHistory) {
-      return apiHistory.map((entry) => ({
-        slug: entry.slug,
-        title: entry.title,
-        coverUrl: entry.coverUrl,
-        chapter: entry.chapter,
-        page: entry.page,
-        pageCount: entry.pageCount,
-      }));
+    if (!user || !apiHistory) {
+      return [];
     }
-    const merged = new Map<
-      string,
-      { slug: string; title: string; coverUrl: string; chapter: number; page: number; pageCount: number }
-    >();
-    for (const item of CONTINUE_READING) {
-      const series = seriesBySlug(item.slug);
-      merged.set(item.slug, {
-        ...item,
-        title: series?.title ?? item.slug,
-        coverUrl: series?.coverUrl ?? '',
-      });
-    }
-    for (const [slug, value] of Object.entries(progress)) {
-      const series = seriesBySlug(slug);
-      merged.set(slug, {
-        slug,
-        title: series?.title ?? slug,
-        coverUrl: series?.coverUrl ?? '',
-        chapter: value.chapter,
-        page: value.page,
-        pageCount: value.pageCount,
-      });
-    }
-    return [...merged.values()];
-  }, [apiMode, apiHistory, progress, user]);
+    return apiHistory.map((entry) => ({
+      slug: entry.slug,
+      title: entry.title,
+      coverUrl: entry.coverUrl,
+      chapter: entry.chapter,
+      page: entry.page,
+      pageCount: entry.pageCount,
+    }));
+  }, [apiHistory, user]);
 
   const favoriteSeries = useMemo(() => {
-    if (apiMode && user && apiFavorites) {
-      return apiFavorites;
+    if (!user || !apiFavorites) {
+      return [];
     }
-    return favorites.flatMap((slug) => {
-      const series = seriesBySlug(slug);
-      return series ? [series] : [];
-    });
-  }, [apiFavorites, apiMode, favorites, user]);
+    return apiFavorites;
+  }, [apiFavorites, user]);
 
   const followingSeries = useMemo(() => {
-    if (apiMode && user && apiFollowing) {
-      return apiFollowing;
+    if (!user || !apiFollowing) {
+      return [];
     }
-    return following.flatMap((slug) => {
-      const series = seriesBySlug(slug);
-      return series ? [series] : [];
-    });
-  }, [apiFollowing, apiMode, following, user]);
+    return apiFollowing;
+  }, [apiFollowing, user]);
 
   const downloadItems = useMemo(
     () => Object.values(downloads).sort((a, b) => b.downloadedAt - a.downloadedAt),
@@ -154,126 +143,167 @@ export default function LibraryScreen() {
   }, [downloadItems]);
 
   return (
-    <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
-      <SectionHeader icon="play-circle-outline" title="Lendo agora" />
-      {continueItems.map((item) => {
-        const pct = item.pageCount > 0 ? Math.round((item.page / item.pageCount) * 100) : 0;
-        return (
-          <Pressable
-            key={item.slug}
-            style={styles.row}
-            onPress={() => router.push(`/read/${item.slug}/${item.chapter}`)}
-            accessibilityRole="button"
-            accessibilityLabel={`Continuar ${item.title}`}
-          >
-            <Image
-              source={{ uri: item.coverUrl }}
-              style={styles.rowCover}
-              cachePolicy="memory-disk"
-              contentFit="cover"
-            />
-            <View style={styles.rowInfo}>
-              <Text style={styles.rowTitle} numberOfLines={1}>
-                {item.title}
-              </Text>
-              <Text style={styles.rowMeta}>
-                Cap. {item.chapter} • pág. {item.page}/{item.pageCount}
-              </Text>
-              <View style={styles.progressTrack}>
-                <View style={[styles.progressFill, { width: `${pct}%` }]} />
-              </View>
-            </View>
-          </Pressable>
-        );
-      })}
+    <ScrollView
+      style={styles.screen}
+      contentContainerStyle={[styles.content, { paddingTop: insets.top + spacing.lg }]}
+    >
+      <FadeInView delay={0} key="reading-header">
+        <SectionHeader icon="play-circle-outline" title="Lendo agora" />
+      </FadeInView>
+      {continueItems.length === 0 ? (
+        <FadeInView delay={50} key="reading-empty">
+          <Text style={styles.empty}>
+            Nenhum progresso de leitura ainda. Comece a ler uma série.
+          </Text>
+        </FadeInView>
+      ) : (
+        <FadeInView delay={50} key={continueItems.length > 0 ? 'reading-loaded' : 'reading-empty'}>
+          <StaggeredList
+            children={continueItems.map((item) => {
+              const pct = item.pageCount > 0 ? Math.round((item.page / item.pageCount) * 100) : 0;
+              return (
+                <Pressable
+                  key={item.slug}
+                  style={styles.row}
+                  onPress={() => router.push(`/read/${item.slug}/${item.chapter}`)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Continuar ${item.title}`}
+                >
+                  <Image
+                    source={{ uri: item.coverUrl }}
+                    style={styles.rowCover}
+                    cachePolicy="memory-disk"
+                    contentFit="cover"
+                  />
+                  <View style={styles.rowInfo}>
+                    <Text style={styles.rowTitle} numberOfLines={1}>
+                      {item.title}
+                    </Text>
+                    <Text style={styles.rowMeta}>
+                      Cap. {item.chapter} • pág. {item.page}/{item.pageCount}
+                    </Text>
+                    <View style={styles.progressTrack}>
+                      <View style={[styles.progressFill, { width: `${pct}%` }]} />
+                    </View>
+                  </View>
+                </Pressable>
+              );
+            })}
+          />
+        </FadeInView>
+      )}
 
-      <SectionHeader icon="download-outline" title="Baixados" />
+      <FadeInView delay={100} key="downloads-header">
+        <SectionHeader icon="download-outline" title="Baixados" />
+      </FadeInView>
       {groupedDownloads.length === 0 ? (
-        <Text style={styles.empty}>
-          Nenhum capítulo baixado ainda. Use o ícone de download na lista de capítulos da série.
-        </Text>
+        <FadeInView delay={150} key="downloads-empty">
+          <Text style={styles.empty}>
+            Nenhum capítulo baixado ainda. Use o ícone de download na lista de capítulos da série.
+          </Text>
+        </FadeInView>
       ) : (
-        groupedDownloads.map((group) => {
-          const series = seriesBySlug(group.slug);
-          const title = series?.title ?? group.slug;
-          return (
-            <Pressable
-              key={group.slug}
-              style={styles.row}
-              onPress={() => router.push(`/downloads/${group.slug}`)}
-              accessibilityRole="button"
-              accessibilityLabel={`${title}, ${group.count} capítulos baixados`}
-            >
-              <Image
-                source={{ uri: series?.coverUrl ?? '' }}
-                style={styles.rowCover}
-                cachePolicy="memory-disk"
-                contentFit="cover"
-              />
-              <View style={styles.rowInfo}>
-                <Text style={styles.rowTitle} numberOfLines={1}>
-                  {title}
-                </Text>
-                <Text style={styles.rowMeta}>
-                  {group.count} {group.count === 1 ? 'capítulo' : 'capítulos'} •{' '}
-                  {formatBytes(group.totalBytes)}
-                </Text>
-              </View>
-              <Text style={styles.chevron}>›</Text>
-            </Pressable>
-          );
-        })
+        <FadeInView delay={150} key={groupedDownloads.length > 0 ? 'downloads-loaded' : 'downloads-empty'}>
+          <StaggeredList
+            children={groupedDownloads.map((group) => {
+              const series = downloadedSeries.get(group.slug);
+              const title = series?.title ?? group.slug;
+              return (
+                <Pressable
+                  key={group.slug}
+                  style={styles.row}
+                  onPress={() => router.push(`/downloads/${group.slug}`)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${title}, ${group.count} capítulos baixados`}
+                >
+                  <Image
+                    source={{ uri: series?.coverUrl ?? '' }}
+                    style={styles.rowCover}
+                    cachePolicy="memory-disk"
+                    contentFit="cover"
+                  />
+                  <View style={styles.rowInfo}>
+                    <Text style={styles.rowTitle} numberOfLines={1}>
+                      {title}
+                    </Text>
+                    <Text style={styles.rowMeta}>
+                      {group.count} {group.count === 1 ? 'capítulo' : 'capítulos'} •{' '}
+                      {formatBytes(group.totalBytes)}
+                    </Text>
+                  </View>
+                  <Text style={styles.chevron}>›</Text>
+                </Pressable>
+              );
+            })}
+          />
+        </FadeInView>
       )}
 
-      <SectionHeader icon="heart-outline" title="Favoritos" />
+      <FadeInView delay={200} key="favorites-header">
+        <SectionHeader icon="heart-outline" title="Favoritos" />
+      </FadeInView>
       {favoriteSeries.length === 0 ? (
-        <Text style={styles.empty}>
-          Nenhum favorito ainda. Toque em “Favoritar” na página de uma série.
-        </Text>
+        <FadeInView delay={250} key="favorites-empty">
+          <Text style={styles.empty}>
+            Nenhum favorito ainda. Toque em "Favoritar" na página de uma série.
+          </Text>
+        </FadeInView>
       ) : (
-        <View style={styles.grid}>
-          {favoriteSeries.map((series) => (
-            <SeriesCard
-              key={series.id}
-              series={series}
-              width={cardWidth}
-              style={styles.gridCard}
+        <FadeInView delay={250} key={favoriteSeries.length > 0 ? 'favorites-loaded' : 'favorites-empty'}>
+          <View style={styles.grid}>
+            <StaggeredList
+              children={favoriteSeries.map((series) => (
+                <SeriesCard
+                  key={series.id}
+                  series={series}
+                  width={cardWidth}
+                  style={styles.gridCard}
+                />
+              ))}
             />
-          ))}
-        </View>
+          </View>
+        </FadeInView>
       )}
 
-      <SectionHeader icon="notifications-outline" title="Seguindo" />
+      <FadeInView delay={300} key="following-header">
+        <SectionHeader icon="bookmark-outline" title="Seguindo" />
+      </FadeInView>
       {followingSeries.length === 0 ? (
-        <Text style={styles.empty}>
-          Você não está seguindo nenhuma série. Toque em “Seguir” para receber novidades aqui.
-        </Text>
+        <FadeInView delay={350} key="following-empty">
+          <Text style={styles.empty}>
+            Você não está seguindo nenhuma série. Toque em "Seguir" para receber novidades aqui.
+          </Text>
+        </FadeInView>
       ) : (
-        followingSeries.map((series) => (
-          <Pressable
-            key={series.id}
-            style={styles.row}
-            onPress={() => router.push(`/series/${series.slug}`)}
-            accessibilityRole="button"
-            accessibilityLabel={series.title}
-          >
-            <Image
-              source={{ uri: series.coverUrl }}
-              style={styles.rowCover}
-              cachePolicy="memory-disk"
-              contentFit="cover"
-            />
-            <View style={styles.rowInfo}>
-              <Text style={styles.rowTitle} numberOfLines={1}>
-                {series.title}
-              </Text>
-              <Text style={styles.rowMeta} numberOfLines={1}>
-                {series.genres.join(' • ')}
-              </Text>
-            </View>
-            <Text style={styles.chevron}>›</Text>
-          </Pressable>
-        ))
+        <FadeInView delay={350} key={followingSeries.length > 0 ? 'following-loaded' : 'following-empty'}>
+          <StaggeredList
+            children={followingSeries.map((series) => (
+              <Pressable
+                key={series.id}
+                style={styles.row}
+                onPress={() => router.push(`/series/${series.slug}`)}
+                accessibilityRole="button"
+                accessibilityLabel={series.title}
+              >
+                <Image
+                  source={{ uri: series.coverUrl }}
+                  style={styles.rowCover}
+                  cachePolicy="memory-disk"
+                  contentFit="cover"
+                />
+                <View style={styles.rowInfo}>
+                  <Text style={styles.rowTitle} numberOfLines={1}>
+                    {series.title}
+                  </Text>
+                  <Text style={styles.rowMeta} numberOfLines={1}>
+                    {series.genres.join(' • ')}
+                  </Text>
+                </View>
+                <Text style={styles.chevron}>›</Text>
+              </Pressable>
+            ))}
+          />
+        </FadeInView>
       )}
     </ScrollView>
   );

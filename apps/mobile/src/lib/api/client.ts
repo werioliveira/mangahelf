@@ -34,14 +34,16 @@ export async function getApiClient(): Promise<ApiClient> {
           }
           request.headers.set('X-Client', 'mobile');
           request.headers.set('X-App-Version', Constants.expoConfig?.version ?? '1.0.0');
-          return request;
+          // Não retorna o request: no RN, o instanceof da lib falha para os
+          // objetos do fetch nativo e ela lança erro. Mutar in-place basta.
         },
         async onResponse({ response }) {
           if (response.status === 401) {
             await clearToken();
             unauthorizedHandler?.();
           }
-          return response;
+          // Não retorna a response (mesmo motivo do onRequest); o hook é só
+          // pelo efeito colateral de limpar a sessão em 401.
         },
       });
       return client;

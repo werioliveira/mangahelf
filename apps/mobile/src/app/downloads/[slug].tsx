@@ -3,11 +3,10 @@ import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
-import { seriesBySlug, type MockSeries } from '@/lib/mock';
+import type { Series } from '@/lib/types';
 import { chapterKey, useLibraryStore } from '@/lib/store';
 import { deleteDownloadedChapter, formatBytes } from '@/lib/downloads';
 import { timeAgo } from '@/lib/format';
-import { useApiMode } from '@/lib/useApiMode';
 import { fetchSeriesBySlug } from '@/lib/api/services';
 import { colors, radius, spacing } from '@/lib/theme';
 
@@ -24,17 +23,12 @@ export default function DownloadedChaptersScreen() {
 
   const downloads = useLibraryStore((state) => state.downloads);
   const removeDownload = useLibraryStore((state) => state.removeDownload);
-  const apiMode = useApiMode();
 
-  const mockSeries = seriesBySlug(slug);
-  const [apiSeries, setApiSeries] = useState<MockSeries | null>(null);
+  const [apiSeries, setApiSeries] = useState<Series | null>(null);
   const [apiSettled, setApiSettled] = useState(false);
-  const apiDone = !apiMode || Boolean(mockSeries) || apiSeries !== null || apiSettled;
+  const apiDone = apiSeries !== null || apiSettled;
 
   useEffect(() => {
-    if (!apiMode || mockSeries) {
-      return;
-    }
     let cancelled = false;
     fetchSeriesBySlug(slug)
       .then((loaded) => {
@@ -51,9 +45,9 @@ export default function DownloadedChaptersScreen() {
     return () => {
       cancelled = true;
     };
-  }, [apiMode, mockSeries, slug]);
+  }, [slug]);
 
-  const series = mockSeries ?? apiSeries;
+  const series = apiSeries;
 
   const items = useMemo(
     () =>
@@ -72,7 +66,7 @@ export default function DownloadedChaptersScreen() {
     return (
       <View style={styles.notFound}>
         <Text style={styles.notFoundText}>
-          {apiMode && !apiDone ? 'Carregando…' : 'Série não encontrada.'}
+          {!apiDone ? 'Carregando…' : 'Série não encontrada.'}
         </Text>
       </View>
     );

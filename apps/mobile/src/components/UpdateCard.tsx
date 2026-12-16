@@ -2,13 +2,13 @@ import { memo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
-import type { MockChapter, MockSeries } from '@/lib/mock';
+import type { Chapter, Series } from '@/lib/types';
 import { timeAgo } from '@/lib/format';
 import { colors, radius, spacing } from '@/lib/theme';
 
 interface UpdateCardProps {
-  series: MockSeries;
-  chapters: MockChapter[];
+  series: Series;
+  chapters: Chapter[];
   width?: number;
 }
 
@@ -30,6 +30,7 @@ export const UpdateCard = memo(function UpdateCard({ series, chapters, width }: 
             style={styles.cover}
             cachePolicy="memory-disk"
             contentFit="cover"
+            recyclingKey={series.id}
             transition={150}
           />
           <View style={styles.typeBadge}>
