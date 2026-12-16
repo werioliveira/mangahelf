@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   FlatList,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -9,26 +10,23 @@ import {
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
-import {
-  chaptersOf,
-  seriesBySlug,
-  type MockChapter,
-  type MockSeries,
-} from '@/lib/mock';
+import type { Chapter, Series } from '@/lib/types';
 import { timeAgo } from '@/lib/format';
 import { chapterKey, useLibraryStore } from '@/lib/store';
-import { downloadChapter, downloadChapterFromUrls } from '@/lib/downloads';
-import { useApiMode } from '@/lib/useApiMode';
+import { downloadChapterFromUrls } from '@/lib/downloads';
 import {
   addFavorite,
   fetchChapterPages,
   fetchChapters,
   fetchSeriesBySlug,
+  fetchSimilarSeries,
   followSeries,
   removeFavorite,
   unfollowSeries,
+  type RecommendedSeriesData,
 } from '@/lib/api/services';
 import { ChapterRow } from '@/components/ChapterRow';
+import { SeriesCard } from '@/components/SeriesCard';
 import { colors, radius, spacing } from '@/lib/theme';
 
 function firstParam(value: string | string[] | undefined): string {
@@ -41,9 +39,7 @@ function firstParam(value: string | string[] | undefined): string {
 export default function SeriesDetailScreen() {
   const params = useLocalSearchParams<{ slug: string }>();
   const slug = firstParam(params.slug);
-  const apiMode = useApiMode();
   const user = useLibraryStore((state) => state.user);
-  const mockSeries = seriesBySlug(slug);
 
   const favorites = useLibraryStore((state) => state.favorites);
   const following = useLibraryStore((state) => state.following);
@@ -55,14 +51,12 @@ export default function SeriesDetailScreen() {
   const addDownload = useLibraryStore((state) => state.addDownload);
 
   const [downloadingChapters, setDownloadingChapters] = useState<Record<string, boolean>>({});
-  const [apiSeries, setApiSeries] = useState<MockSeries | null>(null);
-  const [apiChapters, setApiChapters] = useState<MockChapter[] | null>(null);
+  const [apiSeries, setApiSeries] = useState<Series | null>(null);
+  const [apiChapters, setApiChapters] = useState<Chapter[] | null>(null);
   const [apiDone, setApiDone] = useState(false);
+  const [similar, setSimilar] = useState<RecommendedSeriesData[]>([]);
 
   useEffect(() => {
-    if (!apiMode) {
-      return;
-    }
     let cancelled = false;
     fetchSeriesBySlug(slug)
       .then(async (loaded) => {
@@ -84,17 +78,33 @@ export default function SeriesDetailScreen() {
     return () => {
       cancelled = true;
     };
-  }, [apiMode, slug]);
+  }, [slug]);
 
-  const series = apiMode ? apiSeries : mockSeries;
-  const chapters = useMemo(() => {
-    if (apiMode) {
-      return apiChapters ?? [];
+  useEffect(() => {
+    if (!apiSeries) {
+      return;
     }
-    return series ? chaptersOf(series) : [];
-  }, [apiMode, apiChapters, series]);
+    let cancelled = false;
+    fetchSimilarSeries(apiSeries.id, 12)
+      .then((res) => {
+        if (!cancelled) {
+          setSimilar(res.items);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setSimilar([]);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [apiSeries]);
 
-  if (apiMode && !apiDone && !series) {
+  const series = apiSeries;
+  const chapters = apiChapters ?? [];
+
+  if (!apiDone && !series) {
     return (
       <View style={styles.notFound}>
         <Text style={styles.notFoundText}>Carregando série…</Text>
@@ -122,25 +132,22 @@ export default function SeriesDetailScreen() {
     router.push(`/read/${series.slug}/${chapterNumber}`);
   };
 
-  async function handleDownload(chapter: MockChapter) {
+  async function handleDownload(chapter: Chapter) {
     const key = chapterKey(currentSlug, chapter.number);
     if (downloadingChapters[key] || downloads[key]) {
       return;
     }
     setDownloadingChapters((current) => ({ ...current, [key]: true }));
     try {
-      if (apiMode) {
-        const pages = await fetchChapterPages(chapter.id, { w: 1080, format: 'webp' });
-        const meta = await downloadChapterFromUrls(
-          currentSlug,
-          chapter.number,
-          pages.map((page) => page.url),
-        );
-        addDownload(meta);
-      } else {
-        const meta = await downloadChapter(currentSlug, chapter.number, chapter.pageCount);
-        addDownload(meta);
-      }
+      const pages = await fetchChapterPages(chapter.id, { w: 1080, format: 'webp' });
+      const meta = await downloadChapterFromUrls(
+        currentSlug,
+        chapter.number,
+        pages,
+        undefined,
+        currentSeries.title,
+      );
+      addDownload(meta);
     } catch {
       // Falha de rede/FS: capítulo continua disponível online.
     } finally {
@@ -150,7 +157,7 @@ export default function SeriesDetailScreen() {
 
   async function handleToggleFavorite() {
     toggleFavorite(currentSeries.slug);
-    if (apiMode && user) {
+    if (user) {
       try {
         if (isFavorite) {
           await removeFavorite(currentSeries.id);
@@ -165,7 +172,7 @@ export default function SeriesDetailScreen() {
 
   async function handleToggleFollow() {
     toggleFollow(currentSeries.slug);
-    if (apiMode && user) {
+    if (user) {
       try {
         if (isFollowing) {
           await unfollowSeries(currentSeries.id);
@@ -284,6 +291,18 @@ export default function SeriesDetailScreen() {
 
           <Text style={styles.sectionTitle}>Capítulos ({series.chapterCount})</Text>
         </View>
+      }
+      ListFooterComponent={
+        similar.length > 0 ? (
+          <View>
+            <Text style={styles.sectionTitle}>Séries similares</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+              {similar.map((item) => (
+                <SeriesCard key={item.id} series={item} width={112} />
+              ))}
+            </ScrollView>
+          </View>
+        ) : undefined
       }
     />
   );

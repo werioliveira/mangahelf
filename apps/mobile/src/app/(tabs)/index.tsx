@@ -1,69 +1,388 @@
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import {
-  ActivityIndicator,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   View,
   useWindowDimensions,
+  ActivityIndicator,
+  RefreshControl,
+  FlatList,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
-import {
-  CONTINUE_READING,
-  mockNotificationsFor,
-  recentUpdates,
-  seriesBySlug,
-} from '@/lib/mock';
 import { UpdateCard } from '@/components/UpdateCard';
 import { SectionHeader } from '@/components/SectionHeader';
 import { Ionicons } from '@expo/vector-icons';
 import { useLibraryStore } from '@/lib/store';
-import { useApiMode } from '@/lib/useApiMode';
 import {
   fetchNotifications,
+  fetchRecommendationsForUser,
   fetchRecentUpdates,
   fetchReadingHistory,
   mapReadingHistoryItem,
   type ApiHistoryEntry,
+  type RecommendedSeriesData,
   type SeriesUpdateData,
+  type RecentUpdatesResult,
 } from '@/lib/api/services';
 import { colors, radius, spacing } from '@/lib/theme';
+import { UpdateCardSkeleton } from '@/components/UpdateCardSkeleton';
+import { SkeletonContinueCard } from '@/components/Skeleton';
+import { FadeInView, StaggeredList } from '@/hooks/useAnimations';
+import { useRef, useCallback } from 'react';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+const DEBUG_SCROLL = __DEV__;
+function logScroll(...args: unknown[]) {
+  if (DEBUG_SCROLL) console.log('[home-scroll]', ...args);
+}
+
+interface ContinueCardData {
+  slug: string;
+  title: string;
+  coverUrl: string;
+  chapter: number;
+  page: number;
+  pageCount: number;
+  pct: number;
+}
+
+interface HomeHeaderProps {
+  unreadNotifications: number;
+  continueCards: ContinueCardData[];
+  recommendations: RecommendedSeriesData[] | null;
+  showRecommendations: boolean;
+  loadingHistory: boolean;
+  historyFailed: boolean;
+  loadingUpdates: boolean;
+  cardWidth: number;
+  updatesFailed: boolean;
+  updatesError: string | null;
+  isUpdatesEmpty: boolean;
+  onRetry: () => void;
+}
+
+const HomeHeader = memo(function HomeHeader({
+  unreadNotifications,
+  continueCards,
+  recommendations,
+  showRecommendations,
+  loadingHistory,
+  historyFailed,
+  loadingUpdates,
+  cardWidth,
+  updatesFailed,
+  updatesError,
+  isUpdatesEmpty,
+  onRetry,
+}: HomeHeaderProps) {
+  return (
+    <>
+      <FadeInView delay={0}>
+        <View style={styles.headerRow}>
+          <Text style={styles.heading}>MangaShelf</Text>
+          <Pressable
+            style={styles.bellButton}
+            onPress={() => router.push('/notifications')}
+            accessibilityRole="button"
+            accessibilityLabel="Notificações"
+          >
+            <Ionicons name="notifications-outline" size={24} color={colors.text} />
+            {unreadNotifications > 0 ? (
+              <View style={styles.badge}>
+                <Text style={styles.badgeText}>{unreadNotifications}</Text>
+              </View>
+            ) : null}
+          </Pressable>
+        </View>
+      </FadeInView>
+
+      {showRecommendations ? (
+        <>
+          <FadeInView delay={50}>
+            <SectionHeader icon="sparkles-outline" title="Recomendado para você" />
+          </FadeInView>
+          {recommendations === null ? (
+            <FadeInView delay={80}>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                {[0, 1, 2].map((i) => (
+                  <SkeletonContinueCard key={i} />
+                ))}
+              </ScrollView>
+            </FadeInView>
+          ) : recommendations.length === 0 ? (
+            <FadeInView delay={80}>
+              <Text style={styles.emptyContinue}>
+                Leia algumas séries para receber recomendações personalizadas.
+              </Text>
+            </FadeInView>
+          ) : (
+            <FadeInView delay={80}>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                {recommendations.map((item) => (
+                  <Pressable
+                    key={item.id}
+                    style={styles.recCard}
+                    onPress={() => router.push(`/series/${item.slug}`)}
+                    accessibilityRole="button"
+                    accessibilityLabel={item.title}
+                  >
+                    <Image
+                      source={{ uri: item.coverUrl }}
+                      style={styles.recCover}
+                      cachePolicy="memory-disk"
+                      contentFit="cover"
+                      recyclingKey={item.id}
+                      transition={150}
+                    />
+                    <View style={styles.recInfo}>
+                      <Text style={styles.recTitle} numberOfLines={2}>
+                        {item.title}
+                      </Text>
+                      <Text style={styles.recMeta} numberOfLines={1}>
+                        ★ {item.rating.toFixed(1)} • {item.type.toUpperCase()}
+                      </Text>
+                      {item.reason ? (
+                        <Text style={styles.recReason} numberOfLines={2}>
+                          {item.reason}
+                        </Text>
+                      ) : null}
+                    </View>
+                  </Pressable>
+                ))}
+              </ScrollView>
+            </FadeInView>
+          )}
+        </>
+      ) : null}
+
+      <FadeInView delay={100}>
+        <SectionHeader icon="play-circle-outline" title="Continuar lendo" />
+      </FadeInView>
+      {continueCards.length === 0 ? (
+        <FadeInView delay={150}>
+          <Text style={styles.emptyContinue}>
+            {loadingHistory
+              ? 'Carregando…'
+              : historyFailed
+              ? 'Não foi possível carregar seu histórico do servidor.'
+              : 'Nada por aqui ainda. Comece a ler uma série.'}
+          </Text>
+        </FadeInView>
+      ) : (
+        <FadeInView delay={150}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+            <StaggeredList
+              children={continueCards.map((item) => (
+                <Pressable
+                  key={item.slug}
+                  style={styles.continueCard}
+                  onPress={() =>
+                    router.push(`/read/${item.slug}/${item.chapter}?page=${item.page}`)
+                  }
+                  accessibilityRole="button"
+                  accessibilityLabel={`Continuar ${item.title}, capítulo ${item.chapter}`}
+                >
+                  <Image
+                    source={{ uri: item.coverUrl }}
+                    style={styles.continueCover}
+                    cachePolicy="memory-disk"
+                    contentFit="cover"
+                  />
+                  <View style={styles.continueInfo}>
+                    <Text style={styles.continueTitle} numberOfLines={1}>
+                      {item.title}
+                    </Text>
+                    <Text style={styles.continueMeta}>
+                      Cap. {item.chapter} • pág. {item.page}/{item.pageCount}
+                    </Text>
+                    <View style={styles.progressTrack}>
+                      <View style={[styles.progressFill, { width: `${item.pct}%` }]} />
+                    </View>
+                  </View>
+                </Pressable>
+              ))}
+            />
+          </ScrollView>
+        </FadeInView>
+      )}
+
+      <FadeInView delay={200}>
+        <SectionHeader
+          icon="time-outline"
+          title="Atualizações recentes"
+          subtitle="Últimos capítulos lançados"
+        />
+      </FadeInView>
+      {loadingUpdates ? (
+        <FadeInView delay={250}>
+          <View style={styles.grid}>
+            {[...Array(4)].map((_, i) => (
+              <UpdateCardSkeleton key={i} width={cardWidth} />
+            ))}
+          </View>
+        </FadeInView>
+      ) : null}
+      {updatesFailed ? (
+        <FadeInView delay={250}>
+          <View style={styles.statusWrap}>
+            <Text style={styles.emptyContinue}>
+              Não foi possível carregar as atualizações. Confira sua conexão e tente novamente.
+            </Text>
+            {updatesError ? <Text style={styles.emptyContinue}>{updatesError}</Text> : null}
+            <Pressable
+              style={styles.retryButton}
+              onPress={onRetry}
+              accessibilityRole="button"
+              accessibilityLabel="Tentar carregar novamente"
+            >
+              <Text style={styles.retryText}>Tentar novamente</Text>
+            </Pressable>
+          </View>
+        </FadeInView>
+      ) : null}
+      {isUpdatesEmpty ? (
+        <FadeInView delay={250} key="updates-empty">
+          <Text style={styles.emptyContinue}>Nenhuma atualização encontrada.</Text>
+        </FadeInView>
+      ) : null}
+    </>
+  );
+});
 
 export default function HomeScreen() {
+  const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const cardWidth = Math.floor((width - spacing.lg * 2 - spacing.md) / 2);
-  const apiMode = useApiMode();
   const user = useLibraryStore((state) => state.user);
 
-  const mockUpdates = useMemo(() => recentUpdates(12), []);
-  const [apiUpdates, setApiUpdates] = useState<SeriesUpdateData[] | null>(null);
+  const [apiUpdates, setApiUpdates] = useState<SeriesUpdateData[]>([]);
   const [apiHistory, setApiHistory] = useState<ApiHistoryEntry[] | null>(null);
   const [apiUnread, setApiUnread] = useState(0);
+  const [recommendationsState, setRecommendationsState] = useState<{
+    email: string;
+    items: RecommendedSeriesData[];
+  } | null>(null);
+  const recommendations =
+    user && recommendationsState?.email === user.email ? recommendationsState.items : null;
   const [updatesFailed, setUpdatesFailed] = useState(false);
   const [updatesError, setUpdatesError] = useState<string | null>(null);
   const [historyFailed, setHistoryFailed] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
-  const loadingUpdates = apiMode && apiUpdates === null && !updatesFailed;
-  const loadingHistory = apiMode && apiHistory === null && !historyFailed;
+  const [updatesHasMore, setUpdatesHasMore] = useState(true);
+  const [loadingMoreUpdates, setLoadingMoreUpdates] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const loadingUpdates = apiUpdates.length === 0 && !updatesFailed && !loadingMoreUpdates;
+  const loadingHistory = Boolean(user) && apiHistory === null && !historyFailed;
 
-  function retryLoad() {
-    setApiUpdates(null);
+  // Refs espelham o estado de paginação para uso nos handlers de scroll (sem stale closures)
+  const updatesCursorRef = useRef<string | null>(null);
+  const updatesHasMoreRef = useRef(true);
+  const loadingMoreRef = useRef(false);
+  const apiUpdatesRef = useRef<SeriesUpdateData[]>([]);
+
+  const retryLoad = useCallback(() => {
+    setApiUpdates([]);
+    apiUpdatesRef.current = [];
     setApiHistory(null);
     setUpdatesFailed(false);
     setUpdatesError(null);
     setHistoryFailed(false);
+    updatesCursorRef.current = null;
+    setUpdatesHasMore(true);
+    updatesHasMoreRef.current = true;
     setReloadKey((value) => value + 1);
+  }, []);
+
+  async function loadMoreUpdates(source: string = 'unknown') {
+    if (loadingMoreRef.current) {
+      logScroll('skip loadMore: already loading', source);
+      return;
+    }
+    if (!updatesHasMoreRef.current) {
+      logScroll('skip loadMore: no more pages', source);
+      return;
+    }
+    loadingMoreRef.current = true;
+    setLoadingMoreUpdates(true);
+    const cursor = updatesCursorRef.current ?? undefined;
+    logScroll(
+      `loadMore start source=${source} cursor=${cursor ?? '(none)'} currentCount=${apiUpdatesRef.current.length}`,
+    );
+    try {
+      const result: RecentUpdatesResult = await fetchRecentUpdates({
+        cursor,
+        limit: 12,
+      });
+      const existingIds = new Set(apiUpdatesRef.current.map((u) => u.series.id));
+      const fresh = result.updates.filter((u) => !existingIds.has(u.series.id));
+      const merged = [...apiUpdatesRef.current, ...fresh];
+      apiUpdatesRef.current = merged;
+      setApiUpdates(merged);
+      updatesCursorRef.current = result.nextCursor ?? null;
+      updatesHasMoreRef.current = !!result.nextCursor;
+      setUpdatesHasMore(!!result.nextCursor);
+      logScroll(
+        `loadMore ok fetched=${result.updates.length} fresh=${fresh.length} total=${merged.length} nextCursor=${result.nextCursor ?? '(null)'} hasMore=${!!result.nextCursor}`,
+      );
+    } catch (err) {
+      logScroll('loadMore FAILED', err);
+      console.log('[home] load more updates FALHOU:', err);
+    } finally {
+      loadingMoreRef.current = false;
+      setLoadingMoreUpdates(false);
+    }
+  }
+
+  async function onRefresh() {
+    setRefreshing(true);
+    updatesCursorRef.current = null;
+    setUpdatesHasMore(true);
+    updatesHasMoreRef.current = true;
+    try {
+      const [updatesRes, historyRes, notifsRes, recsRes] = await Promise.allSettled([
+        fetchRecentUpdates({ limit: 12 }),
+        fetchReadingHistory(undefined, 10),
+        user ? fetchNotifications() : Promise.resolve([]),
+        user ? fetchRecommendationsForUser(12) : Promise.resolve(null),
+      ]);
+      if (updatesRes.status === 'fulfilled') {
+        setApiUpdates(updatesRes.value.updates);
+        apiUpdatesRef.current = updatesRes.value.updates;
+        updatesCursorRef.current = updatesRes.value.nextCursor ?? null;
+        setUpdatesHasMore(!!updatesRes.value.nextCursor);
+        updatesHasMoreRef.current = !!updatesRes.value.nextCursor;
+        setUpdatesFailed(false);
+      } else {
+        setUpdatesFailed(true);
+        setUpdatesError(updatesRes.reason instanceof Error ? updatesRes.reason.message : String(updatesRes.reason));
+      }
+      if (historyRes.status === 'fulfilled') {
+        setApiHistory(historyRes.value.map(mapReadingHistoryItem));
+        setHistoryFailed(false);
+      } else {
+        setHistoryFailed(true);
+      }
+      if (notifsRes.status === 'fulfilled') {
+        setApiUnread(notifsRes.value.length);
+      }
+      if (recsRes.status === 'fulfilled' && user) {
+        setRecommendationsState({
+          email: user.email,
+          items: recsRes.value ? recsRes.value.items : [],
+        });
+      }
+    } finally {
+      setRefreshing(false);
+    }
   }
 
   useEffect(() => {
-    if (!apiMode) {
-      return;
-    }
     let cancelled = false;
     Promise.allSettled([
-      fetchRecentUpdates(12),
+      fetchRecentUpdates({ limit: 12 }),
       fetchReadingHistory(undefined, 10),
       user ? fetchNotifications() : Promise.resolve([]),
     ]).then(([updatesRes, historyRes, notifsRes]) => {
@@ -71,8 +390,15 @@ export default function HomeScreen() {
         return;
       }
       if (updatesRes.status === 'fulfilled') {
-        console.log('[home] atualizações OK:', updatesRes.value.length, 'série(s)');
-        setApiUpdates(updatesRes.value);
+        console.log('[home] atualizações OK:', updatesRes.value.updates.length, 'série(s)');
+        setApiUpdates(updatesRes.value.updates);
+        apiUpdatesRef.current = updatesRes.value.updates;
+        updatesCursorRef.current = updatesRes.value.nextCursor ?? null;
+        setUpdatesHasMore(!!updatesRes.value.nextCursor);
+        updatesHasMoreRef.current = !!updatesRes.value.nextCursor;
+        logScroll(
+          `initial load ok count=${updatesRes.value.updates.length} nextCursor=${updatesRes.value.nextCursor ?? '(null)'}`,
+        );
       } else {
         console.log('[home] atualizações FALHOU:', updatesRes.reason);
         setUpdatesFailed(true);
@@ -92,165 +418,133 @@ export default function HomeScreen() {
     return () => {
       cancelled = true;
     };
-  }, [apiMode, user, reloadKey]);
+  }, [user, reloadKey]);
 
-  const updates = apiMode ? (apiUpdates ?? []) : mockUpdates;
-
-  const following = useLibraryStore((state) => state.following);
-  const progress = useLibraryStore((state) => state.progress);
-  const readNotificationIds = useLibraryStore((state) => state.readNotificationIds);
-
-  const unreadNotifications = useMemo(() => {
-    if (apiMode) {
-      return apiUnread;
+  // Recomendações personalizadas (somente logado), separadas do load inicial
+  useEffect(() => {
+    if (!user) {
+      return;
     }
-    const slugs = [...new Set([...following, ...Object.keys(progress)])];
-    return mockNotificationsFor(slugs).filter(
-      (item) => !readNotificationIds.includes(item.id),
-    ).length;
-  }, [apiMode, apiUnread, following, progress, readNotificationIds]);
+    let cancelled = false;
+    fetchRecommendationsForUser(12)
+      .then((res) => {
+        if (!cancelled) {
+          setRecommendationsState({ email: user.email, items: res.items });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setRecommendationsState({ email: user.email, items: [] });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
+
+  const updates = apiUpdates;
+
+  useEffect(() => {
+    logScroll(
+      `render updates.length=${updates.length} hasMore=${updatesHasMoreRef.current} loadingMore=${loadingMoreRef.current}`,
+    );
+  }, [updates.length]);
+
+  const handleEndReached = useCallback(() => {
+    if (apiUpdatesRef.current.length === 0) return;
+    logScroll(`onEndReached count=${apiUpdatesRef.current.length}`);
+    void loadMoreUpdates('onEndReached');
+  }, []);
+
+  const renderItem = useCallback(
+    ({ item }: { item: SeriesUpdateData }) => (
+      <UpdateCard series={item.series} chapters={item.chapters} width={cardWidth} />
+    ),
+    [cardWidth],
+  );
+
+  const keyExtractor = useCallback((item: SeriesUpdateData) => item.series.id, []);
+
+  const footer = useMemo(() => {
+    if (!updatesHasMore || updates.length === 0) return undefined;
+    return (
+      <View style={styles.loadMoreContainer}>
+        {loadingMoreUpdates ? (
+          <View style={styles.loadMoreContent}>
+            <ActivityIndicator size="small" color={colors.primary} />
+            <Text style={styles.loadMoreText}>Carregando mais…</Text>
+          </View>
+        ) : (
+          <Pressable
+            style={styles.loadMoreButton}
+            onPress={() => loadMoreUpdates('button')}
+            accessibilityRole="button"
+            accessibilityLabel="Carregar mais atualizações"
+          >
+            <Text style={styles.loadMoreText}>Carregar mais</Text>
+          </Pressable>
+        )}
+      </View>
+    );
+  }, [updatesHasMore, updates.length, loadingMoreUpdates]);
+
+  const unreadNotifications = apiUnread;
 
   const continueCards = useMemo(() => {
-    if (apiMode) {
-      if (!apiHistory) {
-        return [];
-      }
-      return apiHistory.map((item) => ({
-        slug: item.slug,
-        title: item.title,
-        coverUrl: item.coverUrl,
-        chapter: item.chapter,
-        page: item.page,
-        pageCount: item.pageCount,
-        pct: Math.round((item.progress || (item.pageCount ? item.page / item.pageCount : 0)) * 100),
-      }));
+    if (!apiHistory) {
+      return [];
     }
-    return CONTINUE_READING.flatMap((item) => {
-      const series = seriesBySlug(item.slug);
-      return series
-        ? [
-            {
-              slug: item.slug,
-              title: series.title,
-              coverUrl: series.coverUrl,
-              chapter: item.chapter,
-              page: item.page,
-              pageCount: item.pageCount,
-              pct: Math.round((item.page / item.pageCount) * 100),
-            },
-          ]
-        : [];
-    });
-  }, [apiMode, apiHistory]);
+    return apiHistory.map((item) => ({
+      slug: item.slug,
+      title: item.title,
+      coverUrl: item.coverUrl,
+      chapter: item.chapter,
+      page: item.page,
+      pageCount: item.pageCount,
+      pct: Math.round((item.progress || (item.pageCount ? item.page / item.pageCount : 0)) * 100),
+    }));
+  }, [apiHistory]);
 
   return (
-    <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
-      <View style={styles.headerRow}>
-        <View style={styles.headerTexts}>
-          <Text style={styles.heading}>MangaShelf</Text>
-          <Text style={styles.subheading}>
-            {apiMode ? 'Sua biblioteca' : 'Dados de demonstração — API ainda não conectada'}
-          </Text>
-        </View>
-        <Pressable
-          style={styles.bellButton}
-          onPress={() => router.push('/notifications')}
-          accessibilityRole="button"
-          accessibilityLabel="Notificações"
-        >
-          <Ionicons name="notifications-outline" size={24} color={colors.text} />
-          {unreadNotifications > 0 ? (
-            <View style={styles.badge}>
-              <Text style={styles.badgeText}>{unreadNotifications}</Text>
-            </View>
-          ) : null}
-        </Pressable>
-      </View>
-
-      <SectionHeader icon="play-circle-outline" title="Continuar lendo" />
-      {continueCards.length === 0 ? (
-        <Text style={styles.emptyContinue}>
-          {loadingHistory
-            ? 'Carregando…'
-            : historyFailed
-              ? 'Não foi possível carregar seu histórico do servidor.'
-              : 'Nada por aqui ainda. Comece a ler uma série.'}
-        </Text>
-      ) : (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-          {continueCards.map((item) => (
-            <Pressable
-              key={item.slug}
-              style={styles.continueCard}
-              onPress={() =>
-                router.push(`/read/${item.slug}/${item.chapter}?page=${item.page}`)
-              }
-              accessibilityRole="button"
-              accessibilityLabel={`Continuar ${item.title}, capítulo ${item.chapter}`}
-            >
-              <Image
-                source={{ uri: item.coverUrl }}
-                style={styles.continueCover}
-                cachePolicy="memory-disk"
-                contentFit="cover"
-              />
-              <View style={styles.continueInfo}>
-                <Text style={styles.continueTitle} numberOfLines={1}>
-                  {item.title}
-                </Text>
-                <Text style={styles.continueMeta}>
-                  Cap. {item.chapter} • pág. {item.page}/{item.pageCount}
-                </Text>
-                <View style={styles.progressTrack}>
-                  <View style={[styles.progressFill, { width: `${item.pct}%` }]} />
-                </View>
-              </View>
-            </Pressable>
-          ))}
-        </ScrollView>
-      )}
-
-      <SectionHeader
-        icon="time-outline"
-        title="Atualizações recentes"
-        subtitle="Últimos capítulos lançados"
-      />
-      {loadingUpdates ? (
-        <View style={styles.statusWrap}>
-          <ActivityIndicator color={colors.primary} />
-          <Text style={styles.emptyContinue}>Carregando atualizações…</Text>
-        </View>
-      ) : null}
-      {apiMode && updatesFailed ? (
-        <View style={styles.statusWrap}>
-          <Text style={styles.emptyContinue}>
-            Não foi possível carregar as atualizações. Confira sua conexão e tente novamente.
-          </Text>
-          {updatesError ? <Text style={styles.emptyContinue}>{updatesError}</Text> : null}
-          <Pressable
-            style={styles.retryButton}
-            onPress={retryLoad}
-            accessibilityRole="button"
-            accessibilityLabel="Tentar carregar novamente"
-          >
-            <Text style={styles.retryText}>Tentar novamente</Text>
-          </Pressable>
-        </View>
-      ) : null}
-      {apiMode && !loadingUpdates && !updatesFailed && updates.length === 0 ? (
-        <Text style={styles.emptyContinue}>Nenhuma atualização encontrada.</Text>
-      ) : null}
-      <View style={styles.grid}>
-        {updates.map(({ series, chapters }) => (
-          <UpdateCard
-            key={series.id}
-            series={series}
-            chapters={chapters}
-            width={cardWidth}
-          />
-        ))}
-      </View>
-    </ScrollView>
+    <FlatList
+      style={styles.screen}
+      contentContainerStyle={[styles.content, { paddingTop: insets.top + spacing.lg }]}
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={onRefresh}
+          colors={[colors.primary]}
+          progressViewOffset={100}
+        />
+      }
+      data={updates}
+      numColumns={2}
+      columnWrapperStyle={{ gap: spacing.md, paddingBottom: spacing.md }}
+      keyExtractor={keyExtractor}
+      renderItem={renderItem}
+      onEndReached={handleEndReached}
+      onEndReachedThreshold={1}
+      initialNumToRender={8}
+      maxToRenderPerBatch={6}
+      windowSize={5}
+      ListHeaderComponent={
+        <HomeHeader
+          unreadNotifications={unreadNotifications}
+          continueCards={continueCards}
+          recommendations={recommendations}
+          showRecommendations={Boolean(user)}
+          loadingHistory={loadingHistory}
+          historyFailed={historyFailed}
+          loadingUpdates={loadingUpdates}
+          cardWidth={cardWidth}
+          updatesFailed={updatesFailed}
+          updatesError={updatesError}
+          isUpdatesEmpty={!loadingUpdates && !updatesFailed && updates.length === 0}
+          onRetry={retryLoad}
+        />
+      }
+      ListFooterComponent={footer}
+    />
   );
 }
 
@@ -265,16 +559,14 @@ const styles = StyleSheet.create({
   },
   heading: {
     color: colors.text,
-    fontSize: 28,
+    fontSize: 20,
     fontWeight: '700',
   },
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
     gap: spacing.md,
-  },
-  headerTexts: {
-    flex: 1,
   },
   bellButton: {
     width: 44,
@@ -303,10 +595,41 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '700',
   },
-  subheading: {
+  recCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    width: 280,
+    backgroundColor: colors.surface,
+    borderRadius: radius.md,
+    padding: spacing.md,
+    marginRight: spacing.md,
+    gap: spacing.md,
+  },
+  recCover: {
+    width: 56,
+    height: 76,
+    borderRadius: radius.sm,
+    backgroundColor: colors.surfaceElevated,
+  },
+  recInfo: {
+    flex: 1,
+  },
+  recTitle: {
+    color: colors.text,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  recMeta: {
+    color: colors.accent,
+    fontSize: 12,
+    fontWeight: '600',
+    marginTop: 2,
+  },
+  recReason: {
     color: colors.textMuted,
-    fontSize: 13,
-    marginTop: spacing.xs,
+    fontSize: 12,
+    lineHeight: 16,
+    marginTop: 2,
   },
   continueCard: {
     flexDirection: 'row',
@@ -376,5 +699,26 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: spacing.md,
+  },
+  loadMoreContainer: {
+    marginTop: spacing.lg,
+    alignItems: 'center',
+  },
+  loadMoreContent: {
+    width: '100%',
+    alignItems: 'center',
+  },
+  loadMoreButton: {
+    backgroundColor: colors.surfaceElevated,
+    borderColor: colors.border,
+    borderWidth: 1,
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md,
+  },
+  loadMoreText: {
+    color: colors.accent,
+    fontSize: 14,
+    fontWeight: '600',
   },
 });
