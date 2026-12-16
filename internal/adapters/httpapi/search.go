@@ -102,8 +102,10 @@ func (h *SearchHandler) search(w http.ResponseWriter, r *http.Request) {
 	tag := r.URL.Query().Get("tag")
 	genreSlugs := r.URL.Query().Get("genre_slugs")
 
-	// Ler preferência de conteúdo adulto do cookie (default: false = ocultar +18)
-	includeAdult := false
+	// Ler preferência de conteúdo adulto do cookie (default: false = ocultar +18).
+	// O parâmetro include_adult=true também é aceito: o web já o envia junto do
+	// cookie, e clientes sem cookie jar (mobile) dependem só dele.
+	includeAdult := r.URL.Query().Get("include_adult") == "true"
 	if c, err := r.Cookie("include_adult"); err == nil && c.Value == "true" {
 		includeAdult = true
 	}

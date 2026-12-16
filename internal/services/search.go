@@ -161,7 +161,10 @@ func (s *SearchService) searchPostgres(ctx context.Context, in SearchInput) (Sea
 	orderBy := ""
 	switch in.Sort {
 	case "views":
-		orderBy = "ORDER BY rank DESC, s.chapter_count DESC"
+		// Visualizações vivem em series_views (mesma fonte do ranking);
+		// series não tem coluna de views nem de chapter_count — usar a
+		// coluna inexistente fazia a query inteira falhar (400 -> 0 itens).
+		orderBy = "ORDER BY (SELECT COUNT(*) FROM series_views v WHERE v.series_id = s.id) DESC, s.created_at DESC"
 	case "rating":
 		orderBy = "ORDER BY rank DESC, COALESCE(s.rating_avg, 0) DESC"
 	case "updated":
@@ -174,8 +177,12 @@ func (s *SearchService) searchPostgres(ctx context.Context, in SearchInput) (Sea
 		}
 	}
 
-	// SELECT clause
-	selectCols := "s.id"
+	// SELECT clause - include cursor column for pagination
+	cursorCol := "s.created_at"
+	if in.Sort == "updated" {
+		cursorCol = "s.updated_at"
+	}
+	selectCols := "s.id, " + cursorCol
 	if hasQuery {
 		selectCols += ", ts_rank(s.search_vector, to_tsquery('portuguese', $1)) as rank"
 	} else {
@@ -186,12 +193,12 @@ func (s *SearchService) searchPostgres(ctx context.Context, in SearchInput) (Sea
 	var rows *sql.Rows
 	var err error
 	if in.Cursor != "" {
-		// Cursor-based pagination: usar created_at como cursor (timestamp RFC3339)
+		// Cursor-based pagination: usar coluna apropriada como cursor (timestamp RFC3339)
 		cursorTime, parseErr := time.Parse(time.RFC3339, in.Cursor)
 		if parseErr != nil {
 			return SearchResult{}, errors.New("cursor inválido: formato deve ser RFC3339")
 		}
-		cursorQuery := "SELECT " + selectCols + " " + baseWhere + " AND s.created_at < $" + strconv.Itoa(argIdx) + " " + orderBy + " LIMIT $" + strconv.Itoa(argIdx+1)
+		cursorQuery := "SELECT " + selectCols + " " + baseWhere + " AND " + cursorCol + " < $" + strconv.Itoa(argIdx) + " " + orderBy + " LIMIT $" + strconv.Itoa(argIdx+1)
 		cursorArgs := append(args, cursorTime, in.Limit)
 		rows, err = s.db.QueryContext(ctx, cursorQuery, cursorArgs...)
 	} else {
@@ -207,18 +214,15 @@ func (s *SearchService) searchPostgres(ctx context.Context, in SearchInput) (Sea
 	var result SearchResult
 	var ids []string
 	scores := make(map[string]float64)
-	var lastCreatedAt time.Time
+	var lastCursorTime time.Time
 	for rows.Next() {
 		var id string
+		var cursorTime time.Time
 		var rank float64
-		var createdAt time.Time
-		if err := rows.Scan(&id, &rank); err != nil {
+		if err := rows.Scan(&id, &cursorTime, &rank); err != nil {
 			return SearchResult{}, err
 		}
-		// Buscar created_at do último item para next_cursor
-		if err := s.db.QueryRowContext(ctx, `SELECT created_at FROM series WHERE id=$1`, id).Scan(&createdAt); err == nil {
-			lastCreatedAt = createdAt
-		}
+		lastCursorTime = cursorTime
 		ids = append(ids, id)
 		scores[id] = rank
 	}
@@ -229,8 +233,8 @@ func (s *SearchService) searchPostgres(ctx context.Context, in SearchInput) (Sea
 	result.IDs = ids
 	result.Total = total
 	result.Scores = scores
-	if !lastCreatedAt.IsZero() && len(ids) == in.Limit {
-		result.NextCursor = lastCreatedAt.Format(time.RFC3339)
+	if !lastCursorTime.IsZero() && len(ids) == in.Limit {
+		result.NextCursor = lastCursorTime.Format(time.RFC3339)
 	}
 	return result, nil
 }
