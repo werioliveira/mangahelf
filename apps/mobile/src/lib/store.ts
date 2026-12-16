@@ -14,7 +14,9 @@ export interface AuthUser {
   email: string;
 }
 
-export type ReaderMode = 'vertical' | 'paged';
+// Preferência padrão de leitura: aplicada ao abrir qualquer capítulo.
+export type ReaderMode = 'webtoon' | 'ltr' | 'rtl';
+export type ScaleType = 'fit' | 'stretch' | 'width' | 'height' | 'original' | 'smart';
 
 interface LibraryState {
   user: AuthUser | null;
@@ -23,8 +25,10 @@ interface LibraryState {
   readChapters: Record<string, boolean>;
   progress: Record<string, ReadingProgress>;
   readNotificationIds: string[];
-  readerMode: ReaderMode;
   downloads: Record<string, DownloadedChapterMeta>;
+  includeAdult: boolean;
+  readerMode: ReaderMode;
+  readerScale: ScaleType;
   login: (email: string) => void;
   logout: () => void;
   toggleFavorite: (slug: string) => void;
@@ -37,9 +41,11 @@ interface LibraryState {
   clearHistory: () => void;
   markNotificationRead: (id: string) => void;
   markAllNotificationsRead: (ids: string[]) => void;
-  setReaderMode: (mode: ReaderMode) => void;
   addDownload: (meta: DownloadedChapterMeta) => void;
   removeDownload: (slug: string, chapter: number) => void;
+  setIncludeAdult: (value: boolean) => void;
+  setReaderMode: (mode: ReaderMode) => void;
+  setReaderScale: (scale: ScaleType) => void;
 }
 
 export const chapterKey = (slug: string, chapter: number): string => `${slug}:${chapter}`;
@@ -57,8 +63,10 @@ export const useLibraryStore = create<LibraryState>()(
       readChapters: {},
       progress: {},
       readNotificationIds: [],
-      readerMode: 'vertical',
       downloads: {},
+      includeAdult: false,
+      readerMode: 'webtoon',
+      readerScale: 'fit',
       login: (email) => set({ user: { email } }),
       logout: () => set({ user: null }),
       toggleFavorite: (slug) =>
@@ -89,7 +97,6 @@ export const useLibraryStore = create<LibraryState>()(
         set((state) => ({
           readNotificationIds: [...new Set([...state.readNotificationIds, ...ids])],
         })),
-      setReaderMode: (mode) => set({ readerMode: mode }),
       addDownload: (meta) =>
         set((state) => ({
           downloads: { ...state.downloads, [chapterKey(meta.slug, meta.chapter)]: meta },
@@ -100,6 +107,9 @@ export const useLibraryStore = create<LibraryState>()(
           delete next[chapterKey(slug, chapter)];
           return { downloads: next };
         }),
+      setIncludeAdult: (value) => set({ includeAdult: value }),
+      setReaderMode: (mode) => set({ readerMode: mode }),
+      setReaderScale: (scale) => set({ readerScale: scale }),
     }),
     {
       name: 'mangashelf-store',
@@ -112,8 +122,10 @@ export const useLibraryStore = create<LibraryState>()(
         readChapters: state.readChapters,
         progress: state.progress,
         readNotificationIds: state.readNotificationIds,
-        readerMode: state.readerMode,
         downloads: state.downloads,
+        includeAdult: state.includeAdult,
+        readerMode: state.readerMode,
+        readerScale: state.readerScale,
       }),
     },
   ),
