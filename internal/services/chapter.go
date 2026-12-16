@@ -31,6 +31,7 @@ type Chapter struct {
 	CreatedAt       string     `json:"created_at"`
 	UpdatedAt       string     `json:"updated_at"`
 	IsNew           bool       `json:"is_new"`
+	PageCount       int        `json:"page_count"`
 }
 
 type CreateChapterInput struct {
@@ -140,7 +141,7 @@ func (s *ChapterService) ListPaged(ctx context.Context, seriesID, cursor string,
 }
 
 func (s *ChapterService) listInternal(ctx context.Context, seriesID string, publicOnly bool, cursor string, limit int) ([]Chapter, string, error) {
-	query := `		SELECT c.id, c.series_id, c.number, c.title, c.state, c.access, c.public_at, c.scheduled_at, c.has_conflict, c.number_ambiguous, c.created_at, c.updated_at FROM chapters c`
+	query := `		SELECT c.id, c.series_id, c.number, c.title, c.state, c.access, c.public_at, c.scheduled_at, c.has_conflict, c.number_ambiguous, c.created_at, c.updated_at, COALESCE((SELECT COUNT(*) FROM chapter_pages cp WHERE cp.chapter_id = c.id), 0) as page_count FROM chapters c`
 	args := []any{}
 	conds := []string{}
 	if seriesID != "" {
@@ -180,7 +181,7 @@ func (s *ChapterService) listInternal(ctx context.Context, seriesID string, publ
 		var ch Chapter
 		var pubAt, schedAt sql.NullTime
 		var hasConflict, numberAmbiguous sql.NullBool
-		if err := rows.Scan(&ch.ID, &ch.SeriesID, &ch.Number, &ch.Title, &ch.State, &ch.Access, &pubAt, &schedAt, &hasConflict, &numberAmbiguous, &ch.CreatedAt, &ch.UpdatedAt); err != nil {
+		if err := rows.Scan(&ch.ID, &ch.SeriesID, &ch.Number, &ch.Title, &ch.State, &ch.Access, &pubAt, &schedAt, &hasConflict, &numberAmbiguous, &ch.CreatedAt, &ch.UpdatedAt, &ch.PageCount); err != nil {
 			return nil, "", err
 		}
 		if pubAt.Valid {

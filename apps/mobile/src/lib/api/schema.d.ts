@@ -1836,6 +1836,7 @@ export interface components {
             /** Format: date-time */
             public_at?: string;
             is_new?: boolean;
+            page_count?: number;
             /** Format: uuid */
             group_id?: string;
             /** Format: date-time */

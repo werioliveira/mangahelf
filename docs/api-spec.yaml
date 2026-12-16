@@ -3429,6 +3429,8 @@ components:
           format: date-time
         is_new:
           type: boolean
+        page_count:
+          type: integer
         group_id:
           type: string
           format: uuid
