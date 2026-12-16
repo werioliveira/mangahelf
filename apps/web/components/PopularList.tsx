@@ -12,6 +12,8 @@ const tabs: { id: Period; label: string }[] = [
   { id: "monthly", label: "Mensal" },
 ];
 
+const TOP_LIMIT = 10;
+
 export function PopularList() {
   const [period, setPeriod] = useState<Period>("daily");
   const [results, setResults] = useState<RankingSeries[]>([]);
@@ -22,8 +24,8 @@ export function PopularList() {
     (async () => {
       setLoading(true);
       try {
-        const data = await fetchRanking(period);
-        if (!cancelled) setResults(data.results ?? []);
+        const data = await fetchRanking(period, TOP_LIMIT);
+        if (!cancelled) setResults((data.results ?? []).slice(0, TOP_LIMIT));
       } catch {
         if (!cancelled) setResults([]);
       } finally {

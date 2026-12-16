@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { motion } from "motion/react";
 import { staggerContainer, staggerItem, hoverLift, t } from "@/lib/motion";
 
@@ -34,17 +35,27 @@ export function Stagger({
   children,
   className,
   stagger = 0.05,
+  animateOnce = true,
 }: {
   children: React.ReactNode;
   className?: string;
   stagger?: number;
+  animateOnce?: boolean;
 }) {
+  const [hasAnimated, setHasAnimated] = useState(false);
+  const shouldAnimate = animateOnce && !hasAnimated;
+
+  if (!shouldAnimate) {
+    return <div className={className}>{children}</div>;
+  }
+
   return (
     <motion.div
       className={className}
       variants={staggerContainer(stagger)}
       initial="initial"
       animate="animate"
+      onAnimationComplete={() => setHasAnimated(true)}
     >
       {children}
     </motion.div>
