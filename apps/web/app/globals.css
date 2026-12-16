@@ -96,6 +96,36 @@
   position: relative;
   overflow: hidden;
 }
+
+/* Scrollbar customizada seguindo as cores do tema (vêm do DB via PublicSettingsProvider) */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track {
+  background: hsl(var(--card));
+  border: 1px solid hsl(var(--border));
+}
+
+::-webkit-scrollbar-thumb {
+  background: hsl(var(--primary));
+  border-radius: var(--radius);
+  border: 2px solid hsl(var(--card));
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: hsl(var(--primary-foreground));
+}
+
+::-webkit-scrollbar-corner {
+  background: hsl(var(--card));
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: hsl(var(--primary)) hsl(var(--card));
+}
 .skeleton-shimmer::after {
   content: "";
   position: absolute;
