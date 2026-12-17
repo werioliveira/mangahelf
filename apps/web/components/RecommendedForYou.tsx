@@ -12,7 +12,7 @@ import { coverUrl } from "@/lib/api-types";
 const CARD_WIDTH = "w-[140px] md:w-[160px]";
 
 function RecommendationCard({ series }: { series: RecommendedSeries }) {
-  const cover = series.coverUrl || (series.id ? coverUrl(series.id) : null);
+  const cover = series.coverUrl;
   const hasRating = typeof series.ratingAvg === "number" && series.ratingAvg > 0;
 
   return (

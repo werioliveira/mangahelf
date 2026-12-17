@@ -9,7 +9,7 @@ import type { RecommendedSeries } from "@/lib/api";
 import { coverUrl } from "@/lib/api-types";
 
 function SimilarSeriesCard({ series }: { series: RecommendedSeries }) {
-  const cover = series.coverUrl || (series.id ? coverUrl(series.id) : null);
+  const cover = series.coverUrl;
 
   return (
     <Link className="block" href={`/manga/${series.slug}`}>

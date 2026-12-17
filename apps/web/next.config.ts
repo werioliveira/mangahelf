@@ -24,16 +24,16 @@ function patternFromEnv(envKey: string, fallback: string, pathname: string) {
 const imgproxyPattern = patternFromEnv(
   "NEXT_PUBLIC_IMGPROXY_URL",
   "http://localhost:8081",
-  "/insecure/plain/**",
+  "/**",
 );
 const s3Pattern = patternFromEnv(
   "NEXT_PUBLIC_S3_PUBLIC_BASE_URL",
-  process.env.S3_PUBLIC_BASE_URL || "http://localhost:8333",
-  "/**",
+  process.env.S3_PUBLIC_BASE_URL || "http://localhost:9000",
+  "/mangashelf/**",
 );
 const apiPattern = patternFromEnv(
   "NEXT_PUBLIC_API_URL",
-  "http://localhost:8080",
+  "http://localhost:8082",
   "/api/**",
 );
 
@@ -46,7 +46,7 @@ const nextConfig: NextConfig = {
   outputFileTracingRoot: join(import.meta.dirname),
   images: {
     remotePatterns: [
-      // imgproxy (capas e páginas passam por aqui via /insecure/plain/s3://...)
+      // imgproxy (capas e páginas passam por aqui quando configurado)
       imgproxyPattern,
       // API backend (proxy de imagens quando não há imgproxy/S3 público)
       apiPattern,
@@ -58,19 +58,23 @@ const nextConfig: NextConfig = {
     return [
       {
         source: "/api/:path*",
-        destination: "http://localhost:8080/:path*",
+        destination: "http://localhost:8082/:path*",
+      },
+      {
+        source: "/covers",
+        destination: "http://localhost:8082/api/covers",
       },
       {
         source: "/rss/:path*",
-        destination: "http://localhost:8080/rss/:path*",
+        destination: "http://localhost:8082/rss/:path*",
       },
       {
         source: "/setup",
-        destination: "http://localhost:8080/setup",
+        destination: "http://localhost:8082/setup",
       },
       {
         source: "/setup/status",
-        destination: "http://localhost:8080/setup/status",
+        destination: "http://localhost:8082/setup/status",
       },
     ];
   },
@@ -103,7 +107,7 @@ const nextConfig: NextConfig = {
           "script-src 'self' 'unsafe-eval' 'unsafe-inline'",
           "style-src 'self' 'unsafe-inline'",
           `img-src ${imgSrcOrigins}`,
-          "connect-src 'self' http://localhost:8080 http://localhost:9000",
+          "connect-src 'self' http://localhost:8082 http://localhost:9000 http://localhost",
           "font-src 'self'",
           "object-src 'none'",
           "base-uri 'self'",

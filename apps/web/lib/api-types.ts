@@ -1,10 +1,13 @@
 export const API_URL = process.env.NEXT_PUBLIC_API_URL || "/api";
-export const IMGPROXY_URL = process.env.NEXT_PUBLIC_IMGPROXY_URL || "http://localhost:8081";
-export const API_INTERNAL_URL = process.env.API_INTERNAL_URL || "http://localhost:8080";
+export const API_INTERNAL_URL = process.env.API_INTERNAL_URL || "http://localhost:8082";
+export const S3_PUBLIC_URL = process.env.S3_PUBLIC_URL || "http://localhost:9000";
 
 export function coverUrl(storageKey: string | null | undefined): string | null {
   if (!storageKey) return null;
-  return `${IMGPROXY_URL}/insecure/plain/s3://mangashelf/${storageKey}`;
+  // Imagem servida via backend que decide o pipeline (imgproxy/direct/static)
+  // conforme a configuração "image_pipeline" no banco de dados.
+  const base = process.env.NEXT_PUBLIC_API_URL || "/api";
+  return `${base}/covers?key=${encodeURIComponent(storageKey)}`;
 }
 
 export type Chapter = {

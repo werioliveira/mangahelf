@@ -3,10 +3,10 @@
 import useSWR from "swr";
 import { useState } from "react";
 import { ensureCsrfToken } from "../app/(admin)/admin/_components/ui";
-import { coverUrl, API_URL, IMGPROXY_URL } from "./api-types";
+import { coverUrl, API_URL } from "./api-types";
 import type { Chapter, Page, Series, RatingResponse, FollowItem, NotificationItem, ContentTag, RecommendedSeries, RecommendationsResponse, FiltersResponse } from "./api-types";
 
-export { coverUrl, API_URL, IMGPROXY_URL };
+export { coverUrl, API_URL };
 export type { Chapter, Page, Series, RatingResponse, FollowItem, NotificationItem, RecommendedSeries, RecommendationsResponse };
 
 // ---------------------------------------------------------------------------
