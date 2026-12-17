@@ -180,7 +180,7 @@ function validateValue(type: string, value: string): { ok: boolean; parsed: unkn
 
 // Opções travadas para chaves de configuração conhecidas.
 const SETTING_OPTIONS: Record<string, string[]> = {
-  image_pipeline: ["imgproxy", "static"],
+  image_pipeline: ["imgproxy", "static", "direct"],
   search_engine: ["postgres", "meilisearch"],
   search_provider: ["postgres", "meilisearch"],
   ui_theme: ["light", "dark", "system"],
@@ -215,7 +215,7 @@ const SETTING_DESCRIPTIONS: Record<string, string> = {
   homepage_sections: "Ordem e visibilidade das seções da página inicial (JSON).",
   session_ttl_min: "Tempo de vida da sessão em minutos.",
   max_upload_size_mb: "Tamanho máximo de upload em MB.",
-  image_pipeline: "Pipeline de imagens: imgproxy (transformação) ou static (sem transformação).",
+  image_pipeline: "Pipeline de imagens: imgproxy (transformação) ou static (sem transformação) ou direct (proxy direto do backend).",
   settings_cache_ttl_sec: "TTL do cache de configurações em segundos.",
   reading_direction: "Direção de leitura padrão: esquerda-para-direita ou direita-para-esquerda.",
   reader_fit_mode: "Como as páginas se ajustam na tela: largura, altura ou ajuste.",

@@ -25,12 +25,22 @@ services:
   imgproxy:
     image: darthsim/imgproxy:v3
     profiles: ["imgproxy"]
-    ports: ["8080:8080"]
+    ports: ["8081:8080"]
     environment:
       IMGPROXY_BIND: ":8080"
-      IMGPROXY_LOCAL_FILESYSTEM_ROOT: /data
+      IMGPROXY_KEY: 6d7564652d657374612d657374612d63686176652d696d6770726f7879
+      IMGPROXY_SALT: 6d7564652d657374652d73616c742d696d6770726f7879
       IMGPROXY_USE_ETAG: "true"
       IMGPROXY_SEND_CORS_HEADER: "true"
+      # Credenciais S3/SeaweedFS (modo não-público: imgproxy busca no S3 com credenciais próprias)
+      IMGPROXY_USE_S3: "true"
+      IMGPROXY_S3_ACCESS_KEY: mangashelf
+      IMGPROXY_S3_SECRET_KEY: mangashelf123
+      IMGPROXY_S3_BUCKET: mangashelf
+      IMGPROXY_S3_ENDPOINT: http://seaweed-s3:8333
+      IMGPROXY_S3_REGION: us-east-1
+      IMGPROXY_S3_FORCE_PATH_STYLE: "true"
+      IMGPROXY_S3_SKIP_BUCKET_EXISTENCE_CHECK: "true"
 
   # Storage S3-compatível (SeaweedFS). Em produção use R2, B2, Garage ou SeaweedFS.
   # Apenas o gateway S3 (9000) é exposto ao host; master e volume ficam internos.
@@ -72,8 +82,9 @@ services:
     command: >-
       weed filer -ip=0.0.0.0 -ip.bind=0.0.0.0 -port=8888
       -master=seaweed-master:9333
+      -security.toml=/etc/seaweedfs/security.toml
     ports: ["8888:8888"]
-    volumes: ["seaweed_filer:/data"]
+    volumes: ["seaweed_filer:/data", "./security.toml:/etc/seaweedfs/security.toml:ro"]
     depends_on:
       seaweed-master:
         condition: service_healthy
@@ -93,7 +104,12 @@ services:
       weed s3 -ip=0.0.0.0 -ip.bind=0.0.0.0 -port=8333
       -filer=seaweed-filer:8888
       -cors.allowed-origins=http://localhost:3000,http://localhost:8080
+    environment:
+      - AWS_ACCESS_KEY_ID=mangashelf
+      - AWS_SECRET_ACCESS_KEY=mangashelf123
+      - WEED_S3_SSE_KEK_PASSPHRASE=mangashelf-sse-key
     ports: ["9000:8333"]
+    volumes: ["./security.toml:/etc/seaweedfs/security.toml:ro"]
     depends_on:
       seaweed-filer:
         condition: service_healthy

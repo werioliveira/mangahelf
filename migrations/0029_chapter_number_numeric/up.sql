@@ -31,8 +31,8 @@ BEGIN
   END LOOP;
 END $$;
 
--- Passo 3: criar indice na nova coluna (CONCURRENTLY para evitar lock)
-CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_chapters_series_number_numeric
+-- Passo 3: criar indice na nova coluna (sem CONCURRENTLY porque roda dentro de transacao no startup)
+CREATE INDEX IF NOT EXISTS idx_chapters_series_number_numeric
   ON chapters (series_id, number_numeric);
 
 COMMENT ON COLUMN chapters.number_numeric IS 'Numero do capitulo (suporta decimais). Substitui number apos migracao completa.';
