@@ -106,13 +106,13 @@ func (h *RecommendationsHandler) getRecommendationsForUser(w http.ResponseWriter
 	}
 
 	items := make([]RecommendedSeriesResponse, 0, len(recs))
-	for _, r := range recs {
+	for _, rec := range recs {
 		coverURL := ""
-		if r.CoverStorageKey != "" && h.mediaSvc != nil {
-			coverURL = h.mediaSvc.GetCoverURL(r.CoverStorageKey)
+		if rec.CoverStorageKey != "" && h.mediaSvc != nil {
+			coverURL = h.mediaSvc.GetCoverURL(r.Context(), rec.CoverStorageKey)
 		}
-		tags := make([]ContentTagResponse, 0, len(r.Tags))
-		for _, t := range r.Tags {
+		tags := make([]ContentTagResponse, 0, len(rec.Tags))
+		for _, t := range rec.Tags {
 			tags = append(tags, ContentTagResponse{
 				ID:          t.ID,
 				Slug:        t.Slug,
@@ -120,33 +120,33 @@ func (h *RecommendationsHandler) getRecommendationsForUser(w http.ResponseWriter
 				Description: t.Description,
 				Category:    t.Category,
 				Color:       t.Color,
-				CreatedAt:   t.CreatedAt,
-				UpdatedAt:   t.UpdatedAt,
+				CreatedAt:   rec.CreatedAt,
+				UpdatedAt:   rec.UpdatedAt,
 			})
 		}
 		items = append(items, RecommendedSeriesResponse{
-			ID:                r.ID,
-			Title:             r.Title,
-			Slug:              r.Slug,
-			Synopsis:          r.Synopsis,
-			Type:              r.Type,
-			Status:            r.Status,
-			Demography:        r.Demography,
-			OriginalLanguage:  r.OriginalLanguage,
-			ReleaseYear:       r.ReleaseYear,
-			Access:            r.Access,
-			PublicationStatus: r.PublicationStatus,
-			PublishedAt:       r.PublishedAt,
-			PublicAt:          r.PublicAt,
+			ID:                rec.ID,
+			Title:             rec.Title,
+			Slug:              rec.Slug,
+			Synopsis:          rec.Synopsis,
+			Type:              rec.Type,
+			Status:            rec.Status,
+			Demography:        rec.Demography,
+			OriginalLanguage:  rec.OriginalLanguage,
+			ReleaseYear:       rec.ReleaseYear,
+			Access:            rec.Access,
+			PublicationStatus: rec.PublicationStatus,
+			PublishedAt:       rec.PublishedAt,
+			PublicAt:          rec.PublicAt,
 			CoverURL:          coverURL,
-			GroupID:           r.GroupID,
-			ChapterCount:      r.ChapterCount,
-			RatingAvg:         r.RatingAvg,
-			RatingCount:       r.RatingCount,
-			CreatedAt:         r.CreatedAt,
-			UpdatedAt:         r.UpdatedAt,
-			Reason:            r.Reason,
-			Score:             r.Score,
+			GroupID:           rec.GroupID,
+			ChapterCount:      rec.ChapterCount,
+			RatingAvg:         rec.RatingAvg,
+			RatingCount:       rec.RatingCount,
+			CreatedAt:         rec.CreatedAt,
+			UpdatedAt:         rec.UpdatedAt,
+			Reason:            rec.Reason,
+			Score:             rec.Score,
 			Tags:              tags,
 		})
 	}
@@ -180,13 +180,13 @@ func (h *RecommendationsHandler) getSimilarSeries(w http.ResponseWriter, r *http
 	}
 
 	items := make([]RecommendedSeriesResponse, 0, len(recs))
-	for _, r := range recs {
+	for _, rec := range recs {
 		coverURL := ""
-		if r.CoverStorageKey != "" && h.mediaSvc != nil {
-			coverURL = h.mediaSvc.GetCoverURL(r.CoverStorageKey)
+		if rec.CoverStorageKey != "" && h.mediaSvc != nil {
+			coverURL = h.mediaSvc.GetCoverURL(r.Context(), rec.CoverStorageKey)
 		}
-		tags := make([]ContentTagResponse, 0, len(r.Tags))
-		for _, t := range r.Tags {
+		tags := make([]ContentTagResponse, 0, len(rec.Tags))
+		for _, t := range rec.Tags {
 			tags = append(tags, ContentTagResponse{
 				ID:          t.ID,
 				Slug:        t.Slug,
@@ -194,33 +194,33 @@ func (h *RecommendationsHandler) getSimilarSeries(w http.ResponseWriter, r *http
 				Description: t.Description,
 				Category:    t.Category,
 				Color:       t.Color,
-				CreatedAt:   t.CreatedAt,
-				UpdatedAt:   t.UpdatedAt,
+				CreatedAt:   rec.CreatedAt,
+				UpdatedAt:   rec.UpdatedAt,
 			})
 		}
 		items = append(items, RecommendedSeriesResponse{
-			ID:                r.ID,
-			Title:             r.Title,
-			Slug:              r.Slug,
-			Synopsis:          r.Synopsis,
-			Type:              r.Type,
-			Status:            r.Status,
-			Demography:        r.Demography,
-			OriginalLanguage:  r.OriginalLanguage,
-			ReleaseYear:       r.ReleaseYear,
-			Access:            r.Access,
-			PublicationStatus: r.PublicationStatus,
-			PublishedAt:       r.PublishedAt,
-			PublicAt:          r.PublicAt,
+			ID:                rec.ID,
+			Title:             rec.Title,
+			Slug:              rec.Slug,
+			Synopsis:          rec.Synopsis,
+			Type:              rec.Type,
+			Status:            rec.Status,
+			Demography:        rec.Demography,
+			OriginalLanguage:  rec.OriginalLanguage,
+			ReleaseYear:       rec.ReleaseYear,
+			Access:            rec.Access,
+			PublicationStatus: rec.PublicationStatus,
+			PublishedAt:       rec.PublishedAt,
+			PublicAt:          rec.PublicAt,
 			CoverURL:          coverURL,
-			GroupID:           r.GroupID,
-			ChapterCount:      r.ChapterCount,
-			RatingAvg:         r.RatingAvg,
-			RatingCount:       r.RatingCount,
-			CreatedAt:         r.CreatedAt,
-			UpdatedAt:         r.UpdatedAt,
-			Reason:            r.Reason,
-			Score:             r.Score,
+			GroupID:           rec.GroupID,
+			ChapterCount:      rec.ChapterCount,
+			RatingAvg:         rec.RatingAvg,
+			RatingCount:       rec.RatingCount,
+			CreatedAt:         rec.CreatedAt,
+			UpdatedAt:         rec.UpdatedAt,
+			Reason:            rec.Reason,
+			Score:             rec.Score,
 			Tags:              tags,
 		})
 	}

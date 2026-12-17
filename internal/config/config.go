@@ -207,7 +207,7 @@ func (c *Config) validate() error {
 	}
 	validDrivers := map[string][]string{
 		"SEARCH_DRIVER":  {"postgres", "meilisearch"},
-		"IMAGE_PIPELINE": {"imgproxy", "static"},
+		"IMAGE_PIPELINE": {"imgproxy", "static", "direct"},
 		"STORAGE_DRIVER": {"local", "s3"},
 		"CACHE_DRIVER":   {"memory", "redis"},
 		"AUTH_DRIVER":    {"builtin", "oidc"},

@@ -5,8 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"os"
 	"time"
+
+	"github.com/mangashelf/mangashelf/internal/ports"
 )
 
 // ErrVersionConflict indica que a versão enviada no PUT de ordem não corresponde
@@ -54,33 +55,13 @@ type PageOrder struct {
 // A ordem vive exclusivamente no banco (chapter_pages.page_number); reordenar
 // nunca move arquivos no storage.
 type ChapterOrderService struct {
-	db       *sql.DB
-	imgBase  string
-	s3Bucket string
+	db         *sql.DB
+	imgBuilder ports.ImageURLBuilder
 }
 
 // NewChapterOrderService cria o serviço de ordenação.
-func NewChapterOrderService(db *sql.DB) *ChapterOrderService {
-	base := firstEnv("IMGPROXY_BASE_URL", "NEXT_PUBLIC_IMGPROXY_URL", "http://localhost:8081")
-	bucket := firstEnv("S3_BUCKET", "S3_BUCKET_NAME", "mangashelf")
-	return &ChapterOrderService{db: db, imgBase: base, s3Bucket: bucket}
-}
-
-func firstEnv(keys ...string) string {
-	for _, k := range keys {
-		if v := os.Getenv(k); v != "" {
-			return v
-		}
-	}
-	return ""
-}
-
-// imageURL monta uma URL imgproxy no mesmo formato usado pelo front (coverUrl).
-func (s *ChapterOrderService) imageURL(storageKey string) string {
-	if storageKey == "" {
-		return ""
-	}
-	return fmt.Sprintf("%s/insecure/plain/s3://%s/%s", s.imgBase, s.s3Bucket, storageKey)
+func NewChapterOrderService(db *sql.DB, imgBuilder ports.ImageURLBuilder) *ChapterOrderService {
+	return &ChapterOrderService{db: db, imgBuilder: imgBuilder}
 }
 
 // ListForSeries lista os capítulos de uma série com páginas, versão e avisos.
@@ -137,8 +118,16 @@ func (s *ChapterOrderService) ListForSeries(ctx context.Context, seriesID string
 			}
 			rp.Width = int(width.Int64)
 			rp.Height = int(height.Int64)
-			rp.ThumbURL = s.imageURL(rp.StorageKey)
-			rp.URL = s.imageURL(rp.StorageKey)
+			thumbURL, err := s.imgBuilder.Build(ctx, ports.Page{StorageKey: rp.StorageKey}, "thumb")
+			if err != nil {
+				return nil, err
+			}
+			rp.ThumbURL = thumbURL
+			fullURL, err := s.imgBuilder.Build(ctx, ports.Page{StorageKey: rp.StorageKey}, "full")
+			if err != nil {
+				return nil, err
+			}
+			rp.URL = fullURL
 			pagesByChapter[chapterID] = append(pagesByChapter[chapterID], rp)
 		}
 		if err := prs.Err(); err != nil {

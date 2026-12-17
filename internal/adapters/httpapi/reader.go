@@ -40,6 +40,7 @@ func NewReaderHandler(pageSvc *services.PageService, imageSvc *services.ImageURL
 func (h *ReaderHandler) RegisterRoutes(r *authz.Router) {
 	r.HandlePolicy(http.MethodGet, "/chapters/{id}/pages", authz.Public(), h.pages)
 	r.HandlePolicy(http.MethodGet, "/api/pages", authz.Public(), h.servePageImage)
+	r.HandlePolicy(http.MethodGet, "/api/covers", authz.Public(), h.serveCover)
 }
 
 func (h *ReaderHandler) scopeChapter() authz.ScopeFn {
@@ -187,6 +188,35 @@ func (h *ReaderHandler) servePageImage(w http.ResponseWriter, r *http.Request) {
 	if _, err := io.Copy(w, rc); err != nil {
 		slog.Error("erro ao streamar imagem", "storageKey", storageKey, "err", err)
 	}
+}
+
+// serveCover gera a URL da capa conforme o pipeline configurado (imgproxy/direct/static)
+// e faz redirect para essa URL. O cliente (Next.js Image) seguirá o redirect.
+func (h *ReaderHandler) serveCover(w http.ResponseWriter, r *http.Request) {
+	storageKey := r.URL.Query().Get("key")
+	if storageKey == "" {
+		http.Error(w, "key invalido", http.StatusBadRequest)
+		return
+	}
+
+	// Usa o ImageURLBuilder para gerar a URL correta baseada na config do banco
+	// Variante "medium" (480px) é adequada para thumbnails de capa
+	pp := ports.Page{
+		StorageKey: storageKey,
+		Width:      0,
+		Height:     0,
+		Variant:    "medium",
+		Access:     "public",
+	}
+	coverURL, err := h.imageSvc.Build(r.Context(), pp, "medium")
+	if err != nil {
+		slog.Error("erro ao gerar URL da capa", "storageKey", storageKey, "err", err)
+		http.Error(w, "erro ao gerar URL da capa", http.StatusInternalServerError)
+		return
+	}
+
+	// Redirect para a URL gerada (imgproxy assinado ou backend proxy direto)
+	http.Redirect(w, r, coverURL, http.StatusFound)
 }
 
 func filepathExt(path string) string {

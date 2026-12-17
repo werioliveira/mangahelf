@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -56,11 +57,29 @@ func (s *PageService) List(ctx context.Context, chapterID string) ([]Page, error
 }
 
 type ImageURLBuilder struct {
-	cfg *config.Config
+	cfg          *config.Config
+	settingSvc   *SettingService
+	imagePipeline string // resolvido dinamicamente: banco > env
 }
 
-func NewImageURLBuilder(cfg *config.Config) *ImageURLBuilder {
-	return &ImageURLBuilder{cfg: cfg}
+func NewImageURLBuilder(cfg *config.Config, settingSvc *SettingService) *ImageURLBuilder {
+	return &ImageURLBuilder{
+		cfg:           cfg,
+		settingSvc:    settingSvc,
+		imagePipeline: cfg.ImagePipeline,
+	}
+}
+
+// resolvePipeline retorna o pipeline de imagem vigente: prioriza a config
+// "image_pipeline" armazenada no banco de dados, caindo para o valor da
+// variavel de ambiente IMAGE_PIPELINE quando nao houver override no banco.
+func (b *ImageURLBuilder) resolvePipeline(ctx context.Context) string {
+	if b.settingSvc != nil {
+		if v, ok, err := b.settingSvc.GetString(ctx, "image_pipeline"); err == nil && ok && v != "" {
+			return v
+		}
+	}
+	return b.cfg.ImagePipeline
 }
 
 // variant → largura permitida (imgproxy) ou sufixo (static)
@@ -96,18 +115,22 @@ func (b *ImageURLBuilder) Build(ctx context.Context, page ports.Page, variant st
 		return "", fmt.Errorf("variante nao suportada: %s", variant)
 	}
 
-	switch b.cfg.ImagePipeline {
+	pipeline := b.resolvePipeline(ctx)
+
+	switch pipeline {
 	case "static":
 		return b.buildStatic(page, variant, w)
 	case "imgproxy":
-		// Se nao ha S3 public base URL, o imgproxy nao pode buscar do S3
-		// sem credenciais. Usar a API como proxy de imagens.
-		if b.cfg.S3PublicBaseURL == "" {
-			return b.buildStatic(page, variant, w)
-		}
+		// imgproxy acessa o S3 com suas proprias credenciais
+		// (IMGPROXY_S3_* / IAM) no modo insecure/plain/s3://.
+		// Nao e necessario S3_PUBLIC_BASE_URL para esse modo.
 		return b.buildImgproxy(page, w, "")
+	case "direct":
+		// Direto via backend API proxy (/api/pages?key=...&variant=...)
+		// O backend faz o streaming do S3/storage.
+		return b.buildDirect(page, variant)
 	default:
-		return "", fmt.Errorf("pipeline de imagem invalido: %s", b.cfg.ImagePipeline)
+		return "", fmt.Errorf("pipeline de imagem invalido: %s", pipeline)
 	}
 }
 
@@ -118,16 +141,20 @@ func (b *ImageURLBuilder) BuildSized(ctx context.Context, page ports.Page, width
 	if format != "" && format != "webp" {
 		return "", fmt.Errorf("formato nao suportado: %s", format)
 	}
-	switch b.cfg.ImagePipeline {
+	pipeline := b.resolvePipeline(ctx)
+	switch pipeline {
 	case "static":
 		return b.buildStatic(page, "full", variantWidth["full"])
 	case "imgproxy":
-		if b.cfg.S3PublicBaseURL == "" {
-			return b.buildStatic(page, "full", variantWidth["full"])
-		}
+		// imgproxy acessa o S3 com suas proprias credenciais
+		// (IMGPROXY_S3_* / IAM) no modo insecure/plain/s3://.
+		// Nao e necessario S3_PUBLIC_BASE_URL para esse modo.
 		return b.buildImgproxy(page, SnapWidth(width), format)
+	case "direct":
+		// Direto via backend API proxy
+		return b.buildDirect(page, "full")
 	default:
-		return "", fmt.Errorf("pipeline de imagem invalido: %s", b.cfg.ImagePipeline)
+		return "", fmt.Errorf("pipeline de imagem invalido: %s", pipeline)
 	}
 }
 
@@ -159,30 +186,62 @@ func (b *ImageURLBuilder) buildImgproxy(page ports.Page, width int, format strin
 		return "", fmt.Errorf("IMGPROXY_BASE_URL nao definida")
 	}
 
-	// imgproxy path: /<width>x0/[format:webp/]insecure/plain/s3://<bucket>/<storage_key>
-	// com assinatura HMAC sobre path+expires (expiração curta cobre VIP/early).
-	size := fmt.Sprintf("%dx0", width) // 0 = altura automática (proporção mantida)
-	opts := ""
-	if format == "webp" {
-		opts = "/format:webp"
+	// imgproxy signed URL format: /signature/processing/plain/source@format?expires=timestamp
+	// A assinatura e HMAC-SHA256(key, salt + path + expires) em URL-safe Base64
+	// O path a assinar: processing/plain/source@format (sem barra inicial)
+	// Usa formato rs:fill:WIDTH:0 para redimensionamento, rs:auto para original
+	var size string
+	if width <= 0 {
+		size = "rs:auto"
+	} else {
+		size = fmt.Sprintf("rs:fill:%d:0", width)
 	}
 	source := fmt.Sprintf("s3://%s/%s", b.cfg.S3Bucket, page.StorageKey)
-	path := fmt.Sprintf("/%s%s/insecure/plain/%s", size, opts, source)
+	formatSuffix := ""
+	if format == "webp" {
+		formatSuffix = "@webp"
+	}
+	// Path sem assinatura (o que sera assinado) - sem barra inicial
+	path := fmt.Sprintf("%s/plain/%s%s", size, source, formatSuffix)
 
 	expires := strconv.FormatInt(time.Now().Add(15*time.Minute).Unix(), 10)
-	msg := path + expires
 
-	mac := hmac.New(sha256.New, []byte(b.cfg.ImgproxyKey+b.cfg.ImgproxySalt))
-	mac.Write([]byte(msg))
-	sig := hex.EncodeToString(mac.Sum(nil))
+	keyBytes, err := hex.DecodeString(b.cfg.ImgproxyKey)
+	if err != nil {
+		return "", fmt.Errorf("chave imgproxy invalida: %w", err)
+	}
+	saltBytes, err := hex.DecodeString(b.cfg.ImgproxySalt)
+	if err != nil {
+		return "", fmt.Errorf("salt imgproxy invalido: %w", err)
+	}
 
+	// Mensagem para assinar: salt_bytes + path + expires
+	msg := make([]byte, len(saltBytes)+len(path)+len(expires))
+	copy(msg, saltBytes)
+	copy(msg[len(saltBytes):], path)
+	copy(msg[len(saltBytes)+len(path):], expires)
+
+	mac := hmac.New(sha256.New, keyBytes)
+	mac.Write(msg)
+	sig := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+
+	// URL final: base_url + /signature + path + ?expires=timestamp
 	u, _ := url.Parse(b.cfg.ImgproxyBaseURL)
-	u.Path = u.Path + path
+	u.Path = u.Path + "/" + sig + "/" + path
 	q := u.Query()
 	q.Set("expires", expires)
-	q.Set("sig", sig)
 	u.RawQuery = q.Encode()
 	return u.String(), nil
+}
+
+// buildDirect monta a URL para o proxy direto do backend (/api/pages).
+// O backend faz o streaming do storage (S3/local) e aplica controle de acesso.
+func (b *ImageURLBuilder) buildDirect(page ports.Page, variant string) (string, error) {
+	base := b.cfg.APIPublicBaseURL
+	if base == "" {
+		base = "http://localhost:8082"
+	}
+	return fmt.Sprintf("%s/api/pages?key=%s&variant=%s", base, url.QueryEscape(page.StorageKey), variant), nil
 }
 
 // variantKey monta a chave da variante pré-renderizada (modo static).

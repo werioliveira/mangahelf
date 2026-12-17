@@ -1,0 +1,18 @@
+{
+  "identities": [
+    {
+      "name": "imgproxy",
+      "credentials": [
+        { "accessKey": "imgproxy_access", "secretKey": "imgproxy_secret_trocar" }
+      ],
+      "actions": ["Read", "List"]
+    },
+    {
+      "name": "admin",
+      "credentials": [
+        { "accessKey": "admin_access", "secretKey": "admin_secret_trocar" }
+      ],
+      "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+    }
+  ]
+}

@@ -77,16 +77,16 @@ func (h *ReadingStatsHandler) getStats(w http.ResponseWriter, r *http.Request) {
 	if stats.FavoriteSeries != nil {
 		coverURL := ""
 		if stats.FavoriteSeries.CoverStorageKey != "" && h.mediaSvc != nil {
-			coverURL = h.mediaSvc.GetCoverURL(stats.FavoriteSeries.CoverStorageKey)
+			coverURL = h.mediaSvc.GetCoverURL(r.Context(), stats.FavoriteSeries.CoverStorageKey)
 		}
 		resp.FavoriteSeries = &favoriteSeriesResponse{
-			ID:             stats.FavoriteSeries.ID,
-			Title:          stats.FavoriteSeries.Title,
-			Slug:           stats.FavoriteSeries.Slug,
+			ID:              stats.FavoriteSeries.ID,
+			Title:           stats.FavoriteSeries.Title,
+			Slug:            stats.FavoriteSeries.Slug,
 			CoverStorageKey: stats.FavoriteSeries.CoverStorageKey,
-			CoverURL:       coverURL,
-			Rating:         stats.FavoriteSeries.Rating,
-			RatingAvg:      stats.FavoriteSeries.RatingAvg,
+			CoverURL:        coverURL,
+			Rating:          stats.FavoriteSeries.Rating,
+			RatingAvg:       stats.FavoriteSeries.RatingAvg,
 		}
 	}
 	writeJSON(w, http.StatusOK, resp)

@@ -17,10 +17,11 @@ import (
 )
 
 type MediaService struct {
-	db      *sql.DB
-	storage ports.Storage
-	cfg     *config.Config
-	authSvc *AuthService
+	db         *sql.DB
+	storage    ports.Storage
+	cfg        *config.Config
+	authSvc    *AuthService
+	imgBuilder ports.ImageURLBuilder
 }
 
 type PresignUploadInput struct {
@@ -53,8 +54,8 @@ type CreateUploadOutput struct {
 
 const uploadTTL = 15 * time.Minute
 
-func NewMediaService(db *sql.DB, storage ports.Storage, cfg *config.Config, authSvc *AuthService) *MediaService {
-	return &MediaService{db: db, storage: storage, cfg: cfg, authSvc: authSvc}
+func NewMediaService(db *sql.DB, storage ports.Storage, cfg *config.Config, authSvc *AuthService, imgBuilder ports.ImageURLBuilder) *MediaService {
+	return &MediaService{db: db, storage: storage, cfg: cfg, authSvc: authSvc, imgBuilder: imgBuilder}
 }
 
 func (m *MediaService) contentKey(filename string) string {
@@ -106,11 +107,17 @@ func (m *MediaService) PresignUpload(ctx context.Context, userID string, in Pres
 
 	// generate public URL for the uploaded file
 	publicURL := ""
-	base := strings.TrimRight(m.cfg.S3Endpoint, "/")
-	if m.cfg.ImagePipeline == "imgproxy" {
+	if m.cfg.ImagePipeline == "imgproxy" && m.imgBuilder != nil {
 		// imgproxy fetches from S3 (SeaweedFS) with configured credentials and transforms
-		publicURL = fmt.Sprintf("%s/insecure/plain/s3://%s/%s", strings.TrimRight(m.cfg.ImgproxyBaseURL, "/"), m.cfg.S3Bucket, key)
+		// Use signed URL with "medium" variant (480px)
+		publicURL, err = m.imgBuilder.Build(ctx, ports.Page{StorageKey: key}, "medium")
+		if err != nil {
+			// fallback to direct URL
+			base := strings.TrimRight(m.cfg.S3Endpoint, "/")
+			publicURL = fmt.Sprintf("%s/%s/%s", base, m.cfg.S3Bucket, key)
+		}
 	} else {
+		base := strings.TrimRight(m.cfg.S3Endpoint, "/")
 		publicURL = fmt.Sprintf("%s/%s/%s", base, m.cfg.S3Bucket, key)
 	}
 
@@ -208,10 +215,14 @@ func bytesEqualPrefix(a, b []byte) bool {
 }
 
 // GetCoverURL returns the public URL for a cover storage key.
-func (m *MediaService) GetCoverURL(storageKey string) string {
-	base := strings.TrimRight(m.cfg.S3Endpoint, "/")
-	if m.cfg.ImagePipeline == "imgproxy" {
-		return fmt.Sprintf("%s/insecure/plain/s3://%s/%s", strings.TrimRight(m.cfg.ImgproxyBaseURL, "/"), m.cfg.S3Bucket, storageKey)
+func (m *MediaService) GetCoverURL(ctx context.Context, storageKey string) string {
+	if m.cfg.ImagePipeline == "imgproxy" && m.imgBuilder != nil {
+		url, err := m.imgBuilder.Build(ctx, ports.Page{StorageKey: storageKey}, "medium")
+		if err == nil {
+			return url
+		}
 	}
+	// fallback to direct URL
+	base := strings.TrimRight(m.cfg.S3Endpoint, "/")
 	return fmt.Sprintf("%s/%s/%s", base, m.cfg.S3Bucket, storageKey)
 }

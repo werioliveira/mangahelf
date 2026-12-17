@@ -75,6 +75,6 @@ func (h *MediaHandler) getCover(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "storageKey invalido", http.StatusBadRequest)
 		return
 	}
-	url := h.mediaSvc.GetCoverURL(storageKey)
+	url := h.mediaSvc.GetCoverURL(r.Context(), storageKey)
 	http.Redirect(w, r, url, http.StatusTemporaryRedirect)
 }

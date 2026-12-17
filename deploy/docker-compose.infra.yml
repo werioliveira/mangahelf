@@ -32,10 +32,11 @@ services:
       IMGPROXY_USE_ETAG: "true"
       IMGPROXY_SEND_CORS_HEADER: "true"
       IMGPROXY_USE_S3: "true"
-      AWS_ACCESS_KEY_ID: mangashelf
-      AWS_SECRET_ACCESS_KEY: mangashelf123
+      AWS_ACCESS_KEY_ID: imgproxy_access
+      AWS_SECRET_ACCESS_KEY: imgproxy_secret_trocar
       AWS_REGION: us-east-1
       IMGPROXY_S3_ENDPOINT: http://seaweed-s3:8333
+      IMGPROXY_S3_BUCKET: mangashelf
     volumes: ["imgproxy_data:/data"]
 
   # Storage S3-compatível (SeaweedFS). Em produção use R2, B2, Garage ou SeaweedFS.
@@ -98,14 +99,13 @@ services:
     command: >-
       s3 -ip=seaweed-s3 -ip.bind=0.0.0.0 -port=8333
       -filer=seaweed-filer:8888
+      -config=/etc/seaweedfs/s3
       -allowedOrigins=http://localhost:3000,http://localhost:8080
     environment:
-      - AWS_ACCESS_KEY_ID=mangashelf
-      - AWS_SECRET_ACCESS_KEY=mangashelf123
       - WEED_S3_SSE_KEK_PASSPHRASE=mangashelf-sse-key
     ports: ["9000:8333"]
     volumes:
-      - ./security.toml:/etc/seaweedfs/security.toml:ro
+      - ./s3:/etc/seaweedfs/s3:ro
     depends_on:
       seaweed-filer:
         condition: service_healthy

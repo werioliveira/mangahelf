@@ -8,20 +8,21 @@ import (
 	"strings"
 
 	"github.com/mangashelf/mangashelf/internal/authz"
+	"github.com/mangashelf/mangashelf/internal/ports"
 	"github.com/mangashelf/mangashelf/internal/services"
 )
 
 type SearchHandler struct {
 	searchSvc    *services.SearchService
 	seriesSvc    *services.SeriesService
-	imgproxyBase string
+	imgBuilder   ports.ImageURLBuilder
 }
 
-func NewSearchHandler(searchSvc *services.SearchService, seriesSvc *services.SeriesService, imgproxyBase string) *SearchHandler {
+func NewSearchHandler(searchSvc *services.SearchService, seriesSvc *services.SeriesService, imgBuilder ports.ImageURLBuilder) *SearchHandler {
 	return &SearchHandler{
-		searchSvc:    searchSvc,
-		seriesSvc:    seriesSvc,
-		imgproxyBase: imgproxyBase,
+		searchSvc:  searchSvc,
+		seriesSvc:  seriesSvc,
+		imgBuilder: imgBuilder,
 	}
 }
 
@@ -190,8 +191,8 @@ func (h *SearchHandler) search(w http.ResponseWriter, r *http.Request) {
 		}
 		total++
 		coverURL := ""
-		if st.CoverStorageKey != "" && h.imgproxyBase != "" {
-			coverURL = h.imgproxyBase + "/insecure/plain/s3://mangashelf/" + st.CoverStorageKey
+		if st.CoverStorageKey != "" && h.imgBuilder != nil {
+			coverURL, _ = h.imgBuilder.Build(r.Context(), ports.Page{StorageKey: st.CoverStorageKey}, "medium")
 		}
 		ordered = append(ordered, searchSeriesResult{
 			ID:       st.ID,

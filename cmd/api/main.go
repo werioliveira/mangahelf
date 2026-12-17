@@ -364,7 +364,10 @@ func main() {
 		favoritesHandler.RegisterRoutes(authzRouter)
 		slog.Info("rotas de favoritos registradas")
 
-		mediaSvc := services.NewMediaService(db, storage, cfg, authSvc)
+		pageSvc := services.NewPageService(db)
+		imageSvc := services.NewImageURLBuilder(cfg, settingsSvc)
+
+		mediaSvc := services.NewMediaService(db, storage, cfg, authSvc, imageSvc)
 		followSvc := services.NewFollowService(db)
 		followsHandler := httpapi.NewSeriesFollowsHandler(followSvc, authSvc, mediaSvc)
 		followsHandler.RegisterRoutes(authzRouter)
@@ -384,8 +387,6 @@ func main() {
 		mediaHandler.RegisterRoutes(authzRouter)
 		slog.Info("rotas de upload registradas")
 
-		pageSvc := services.NewPageService(db)
-		imageSvc := services.NewImageURLBuilder(cfg)
 		accessSvc := services.NewAccessResolver(db).WithAuthz(authzResolver)
 		readerHandler := httpapi.NewReaderHandler(pageSvc, imageSvc, authSvc, accessSvc, storage, rankingSvc)
 		readerHandler.RegisterRoutes(authzRouter)
@@ -443,6 +444,7 @@ func main() {
 		adminSvc := services.NewAdminService(db, auditSvc)
 		adminHandler := httpapi.NewAdminHandler(adminSvc, authSvc, chapterSvc, seriesSvc, contentTagSvc, genreSvc, webhookSvc)
 		adminHandler.SetSettingsService(settingsSvc)
+		adminHandler.SetImageBuilder(imageSvc)
 		adminHandler.RegisterRoutes(authzRouter)
 		slog.Info("rotas de admin registradas")
 
@@ -545,7 +547,7 @@ func main() {
 		}
 
 		searchSvc := services.NewSearchService(db, searchEngine)
-		searchHandler := httpapi.NewSearchHandler(searchSvc, seriesSvc, cfg.ImgproxyBaseURL)
+		searchHandler := httpapi.NewSearchHandler(searchSvc, seriesSvc, imageSvc)
 		// Rate limiting para busca pública (ex: 30 req/min por IP)
 		searchLimiter := newSearchRateLimiter()
 		authzRouter.HandlePolicy(http.MethodGet, "/search", authz.Public(), searchLimiter(searchHandler.Search))

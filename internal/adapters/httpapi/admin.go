@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/mangashelf/mangashelf/internal/auth"
 	"github.com/mangashelf/mangashelf/internal/authz"
+	"github.com/mangashelf/mangashelf/internal/ports"
 	"github.com/mangashelf/mangashelf/internal/services"
 )
 
@@ -23,12 +24,18 @@ type AdminHandler struct {
 	genreSvc      *services.GenreService
 	webhookSvc    *services.WebhookService
 	settingsSvc   *services.SettingService
+	imgBuilder    ports.ImageURLBuilder
 }
 
 // SetSettingsService injeta o servico de settings (opcional) para aplicar
 // defaults e limites configuraveis via CMS na criacao de series/capitulos.
 func (h *AdminHandler) SetSettingsService(s *services.SettingService) {
 	h.settingsSvc = s
+}
+
+// SetImageBuilder injeta o ImageURLBuilder para gerar URLs assinadas.
+func (h *AdminHandler) SetImageBuilder(b ports.ImageURLBuilder) {
+	h.imgBuilder = b
 }
 
 func NewAdminHandler(adminSvc *services.AdminService, authSvc *services.AuthService, chapterSvc *services.ChapterService, seriesSvc *services.SeriesService, contentTagSvc *services.ContentTagService, genreSvc *services.GenreService, webhookSvc *services.WebhookService) *AdminHandler {
@@ -75,7 +82,7 @@ func (h *AdminHandler) RegisterRoutes(r *authz.Router) {
 	r.HandlePolicy(http.MethodDelete, "/admin/series/{id}/genres/{genre_id}", authz.Require(authz.SeriesManage, authz.GlobalScopeFn()), h.removeGenreFromSeries)
 
 	// Etapa 7: revisão e ordenação de páginas (reaproveita o *sql.DB do authSvc).
-	orderSvc := services.NewChapterOrderService(h.authSvc.DB())
+	orderSvc := services.NewChapterOrderService(h.authSvc.DB(), h.imgBuilder)
 	NewChaptersHandler(orderSvc).RegisterRoutes(r)
 }
 

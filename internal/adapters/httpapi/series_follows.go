@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -96,6 +97,7 @@ type FollowItem struct {
 	Title            string  `json:"title"`
 	Slug             string  `json:"slug"`
 	CoverStorageKey  string  `json:"coverStorageKey"`
+	CoverURL         string  `json:"coverUrl"`
 	FollowedAt       string  `json:"followedAt"`
 	LastNotifiedChap float64 `json:"lastNotifiedChapterNumber"`
 }
@@ -117,14 +119,15 @@ func (h *SeriesFollowsHandler) listFollows(w http.ResponseWriter, r *http.Reques
 	for _, f := range follows {
 		coverURL := ""
 		if f.CoverStorageKey != "" && h.mediaSvc != nil {
-			coverURL = h.mediaSvc.GetCoverURL(f.CoverStorageKey)
+			coverURL = h.mediaSvc.GetCoverURL(r.Context(), f.CoverStorageKey)
 		}
 		items = append(items, FollowItem{
 			ID:               f.SeriesID,
 			SeriesID:         f.SeriesID,
 			Title:            f.SeriesTitle,
 			Slug:             f.SeriesSlug,
-			CoverStorageKey:  coverURL,
+			CoverStorageKey:  f.CoverStorageKey,
+			CoverURL:         coverURL,
 			FollowedAt:       f.FollowedAt.Format("2006-01-02T15:04:05Z07:00"),
 			LastNotifiedChap: f.LastNotifiedChapterNumber,
 		})
@@ -170,7 +173,7 @@ func (h *SeriesFollowsHandler) getNotifications(w http.ResponseWriter, r *http.R
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
-			"items":       h.mapNotifications(notifs),
+			"items":       h.mapNotifications(r.Context(), notifs),
 			"next_cursor": nextCursor,
 		})
 		return
@@ -182,15 +185,15 @@ func (h *SeriesFollowsHandler) getNotifications(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	writeJSON(w, http.StatusOK, h.mapNotifications(notifs))
+	writeJSON(w, http.StatusOK, h.mapNotifications(r.Context(), notifs))
 }
 
-func (h *SeriesFollowsHandler) mapNotifications(notifs []services.SeriesFollowsToNotify) []NotificationItem {
+func (h *SeriesFollowsHandler) mapNotifications(ctx context.Context, notifs []services.SeriesFollowsToNotify) []NotificationItem {
 	items := make([]NotificationItem, 0, len(notifs))
 	for _, n := range notifs {
 		coverURL := ""
 		if n.CoverStorageKey != "" && h.mediaSvc != nil {
-			coverURL = h.mediaSvc.GetCoverURL(n.CoverStorageKey)
+			coverURL = h.mediaSvc.GetCoverURL(ctx, n.CoverStorageKey)
 		}
 		items = append(items, NotificationItem{
 			ID:            n.ChapterID,

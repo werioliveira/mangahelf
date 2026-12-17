@@ -71,6 +71,7 @@ func (h *UploadHandler) addItem(w http.ResponseWriter, r *http.Request) {
 	batchID := chi.URLParam(r, "id")
 	var in struct {
 		OriginalName string `json:"original_name"`
+		ItemType     string `json:"item_type"`
 		SizeBytes    int64  `json:"size_bytes"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
@@ -86,7 +87,10 @@ func (h *UploadHandler) addItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	itemType := itemTypeFromFilename(in.OriginalName)
+	itemType := in.ItemType
+	if itemType == "" {
+		itemType = itemTypeFromFilename(in.OriginalName)
+	}
 	it, err := h.svc.AddItem(r.Context(), batchID, in.OriginalName, itemType, in.SizeBytes)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
